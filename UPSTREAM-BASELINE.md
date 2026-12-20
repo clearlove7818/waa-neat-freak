@@ -1,38 +1,42 @@
-# 演进基线、已否决重看表与架构暗礁
+# 上游依赖基线、已吸收精华映射与演进简账
 
-本文件记录 `waa-neat-freak`（`v3.0.0` 自主架构）的演进基线、早期开源灵感来源、已否决项重看条件、防重踩架构暗礁与滚动演进简账。升级与外部标杆评估流程见 [UPGRADE.md](UPGRADE.md)；日常文档治理不读本文件。
+本文件记录 `waa-neat-freak`（`v4.0.0` 正交双引擎架构）的上游依赖索引、已吸收精华落点、已否决项重看表与滚动演进简账。升级与上游评估流程见 [UPGRADE.md](UPGRADE.md)；日常文档治理不读本文件。
 
-## 一、架构基线与早期灵感来源
+## 一、上游依赖与协同规范索引表
 
-| 项目 | 来源与状态 | 已核验基线（UTC） | 版本 | 许可 |
+| 依赖 / 协同对象 | 角色定位 | 上游仓库 / 本地雷达路径 | 已核验基线（UTC） | 版本与许可 |
 |---|---|---|---|---|
-| **waa-neat-freak（自主架构）** | 本仓独立演进（双使命 + 单一引擎 `scripts/doc-tool.mjs`） | `2026-12-17`（第 9 轮架构定稿基线 + 条件 2 括号并列词闭合） | `v3.0.0` | MIT |
-| **早期灵感 · `neat-freak`** | [`KKKKhazix/khazix-skills`](https://github.com/KKKKhazix/khazix-skills) · [`neat-freak/`](https://github.com/KKKKhazix/khazix-skills/tree/e9a59f44cf255b2397392a37433be78f524171bd/neat-freak) | `e9a59f44cf255b2397392a37433be78f524171bd`（仓 HEAD `d7d6b2b20e6372e9be012d57897b7113d49b4f96`，`2026-12-09T21:43:44Z`） | `v4.0.0` | MIT（`Copyright (c) 2026 数字生命卡兹克`） |
+| **`neat-freak`** | 上游核心参考源（一句话同步目标） | [`KKKKhazix/khazix-skills`](https://github.com/KKKKhazix/khazix-skills)（[`neat-freak/`](https://github.com/KKKKhazix/khazix-skills/tree/e9a59f44cf255b2397392a37433be78f524171bd/neat-freak)） · 本地雷达 `~/.cc-switch/skills/neat-freak` | `e9a59f44cf255b2397392a37433be78f524171bd`（仓 HEAD `d7d6b2b20e6372e9be012d57897b7113d49b4f96`，`2026-12-09T21:43:44Z`） | `v4.0.0` · MIT（`Copyright (c) 2026 数字生命卡兹克`） |
+| **`doc-vibe-map`** | 宿主地图树结构规范（零抄正本，缺省自带 5 条兜底红线） | `~/.gemini/config/rules/doc-vibe-map.md` | 按宿主现行版本动态协同 | 宿主私有规范 |
+| **`waa-relax-go`** | 可选表达协同（地图树上区低负担人类可读表达） | 宿主可选挂载技能（未装静默跳过） | 按需协同，零强依赖 | 自研协同技能 |
+| **`tech-doc-style-chinese`** | 可选技术文案协同（下区契约与技术文档规范） | 宿主可选挂载技能（未装静默跳过） | 按需协同，零强依赖 | 独立协同技能 |
 
-## 二、已否决与覆盖项重看表
+## 二、已从上游 `neat-freak` 吸收并升级的 7 项核心精华映射表
 
-评估外部参考或升级提议时先查本表；未满足「唯一重看条件」者直接跳过：
+后续对比上游 `neat-freak` 新版差异时，先按本表直达 `waa-neat-freak` 对应落点做去重与增量评估：
 
-| 候选路线 / 上游旧项 | 本仓裁决 | 否决或覆盖原因 | 唯一重看条件 |
+| # | 上游核心精华 | 在 `waa-neat-freak` 的升级实现 | 仓内现役落点 |
 |---|---|---|---|
-| **自动扫描/修改项目规则链、四端全局规则及记忆** | 永久移除 | 9 项项目规则路径与四端全局规则及 `~/.codex/skills/` 均属用户深度自定义资产；本技能严守规则链永久零修改墙，使命 B 亦仅输出决策包硬暂停，绝不代改规则 | 永不在本技能内开放直接改规则（仅允许在技能外由用户另起任务修改） |
-| **自动触发模式** | 改为手动三锁 | 文档落盘与核销属低频高影响写盘操作，手动三锁确保零常驻开销、杜绝误触 | 仅当用户主动要求恢复自动触发时重看 |
-| **固定写死单一 `local-docs/handoff.md` 或凭文件名盲判活交接** | 坚决覆盖 | 实盘项目常用自定义 Handoff 文件名，亦存在同名《交接规范.md》；必须坚持职责优先（契约头 > 纯机械结构特征 > 文件名线索），不明者归 `UNKNOWN_CONTRACT_ROLE` | 永不回退为写死路径或盲判文件名 |
-| **强绑定 Git 仓库变更面** | 改造兼容 | 许多长期治理文档与代码仓分离或纯文档无 Git，必须原生支持独立 `--code-repo` 与纯文档无 Git 模式 | 永不强求目标目录必须含 `.git` |
-| **默认自派子 Agent 并行执行** | 坚决覆盖 | 违背 `NO_SUBAGENT_USE` 底线，且须保证四端无多代理能力宿主独立可用 | 永不放开默认自派；仅保留当次显式授权外指 `waa-agent-delegation` |
-| **引入自动全盘回滚或持续后台文件监控** | 坚决否决 | 自动全盘回滚易覆盖用户并发编辑且扩大破坏面；后台监控违背单次手动调用边界。改以 3A→3D 四节点快照复验 + 两层隔离 + 三张诚实视图兜底 | 仅当产品范式转为常驻守护进程且经用户重新拍板时重看 |
-| **拆分双技能或合并多技能大杂烩仓** | 坚决否决 | 单技能 + 四档权限硬隔离最易跨端维护，且防污染技能索引 | 永不并入无关技能 |
+| 1 | 编辑心智与防膨胀 | 「你是编辑，不是记录员」活文档持平或变短原则 + `verify --after` 实测 `Δ lines` 核验 | [references/distillation-guide.md](references/distillation-guide.md)、[scripts/doc-tool.mjs](scripts/doc-tool.mjs) |
+| 2 | 四级证据阶梯与防过期 | 代码/配置/实测线上 > 拍板 > 旧文档 > 旧记忆；区分 `已合入≠已部署≠出口生效`；强制 `截至 YYYY-MM-DD` 绝对日期；未完成计划保活 | [references/distillation-guide.md](references/distillation-guide.md) |
+| 3 | 存量冷审计与冗余副本清理 | 任务后蒸馏与存量冷审计双入口；`inventory` 自动标出 `stale_copy_candidates`，核实零独有事实后入第 4 节默认 `- [ ]` 交 `trash` | [SKILL.md](SKILL.md)、[references/distillation-guide.md](references/distillation-guide.md)、[scripts/doc-tool.mjs](scripts/doc-tool.mjs) |
+| 4 | 双向残名清扫与引用核验 | 写前全域检索旧术语，写后 `check --retired` 拦截 `RETIRED_TERM_RESIDUE` 并以 `MISSING_REFERENCED_PATH` 提示失效路径引用 | [references/distillation-guide.md](references/distillation-guide.md)、[references/proposal-and-gate.md](references/proposal-and-gate.md)、[scripts/doc-tool.mjs](scripts/doc-tool.mjs) |
+| 5 | 规则好坏 6 维诊断尺 | 死引用、规则冲突、缺乏可执行标准、多处重复、历史淹没过长、复发需转脚本或测试（删并优先于硬增），编码为 `vault-tool.mjs` 的 `category` 枚举 | [references/rule-evolution.md](references/rule-evolution.md)、[scripts/vault-tool.mjs](scripts/vault-tool.mjs) |
+| 6 | 双轨改进建议与跨仓雷达 | 项目待办归活 Handoff，跨会话规则摩擦归第 5 节 `[Rk]`；跨仓与下游影响显式披露而不越界写盘 | [references/distillation-guide.md](references/distillation-guide.md)、[references/proposal-and-gate.md](references/proposal-and-gate.md) |
+| 7 | 对齐 ≠ 删除防误删墙 | 存量保护铁律（不满足新增准入 ≠ 允许删除）+ 零独有事实人工核验 + 获批删文件用 `trash` 不用 `rm` | [SKILL.md](SKILL.md)、[references/distillation-guide.md](references/distillation-guide.md)、[references/proposal-and-gate.md](references/proposal-and-gate.md) |
 
-## 三、本仓防重踩的六条架构暗礁
+## 三、已否决与覆盖项重看表
 
-1. **契约头跨词误判与否定支配跨度内括号陷阱**：正文或第二行常顺带提及他类角色或停用声明（如 `不再是本项目的（滚动）交接看板`、`不再是研发（及测试）的交接看板`）。引擎必须在步骤 1.5 保留词缀否定显式包裹与剥离 11 类行内包裹，步骤 2 仅按真句读截断 `角色位`（不截断 `·`/`|`/`/`），步骤 3.3 先遮罩规范对象为不可跨越分隔符 `；` 再统一规范化否定支配跨度内圆括号（允许外桥已有前导定语时由括内并列词承接短定语），并收集全文 `negated_roles_full`；凡歧义一律归 `UNKNOWN_CONTRACT_ROLE`，绝不让停用文档复活为核销候选。
-2. **跨链偷读规则正文与编码归档链绕过陷阱**：业务文档可能链向 `./AGENTS.override.md#底线` 或 `%E8%BF%87%E7%A8%8B%E6%96%87%E4%BB%B6/a.md`。引擎须在打开文件前同时过词法路径与 `realpathSync` 匹配 9 项规则路径与四端全局根，命中即仅 `fs.statSync` 零读正文（含锚点报 `ANCHOR_UNVERIFIED_PROTECTED_RULE`）；归档链接须先安全 `decodeURIComponent` + `path.resolve` 按路径段精确匹配 `--archive-dir`，既防编码/`../` 绕过又不误伤 `过程文件说明.md`。
-3. **展示截断与覆盖率混淆陷阱**：`--max-display`（默认 `200`）仅截断打印清单，绝不截断扫描；`--max-scan`（默认 `5000`）采用 `max_scan + 1` 探针，精确区分恰好 5000 篇（`complete`）与 5001 篇溢出（`partial`），且 `--archive-dir` 与受保护规则均不计入配额。
-4. **多 `单篇` 误求树干与 `live_handoff` 禁基线陷阱**：拓扑仅按树结构角色（`树干`/`分枝`/`演进台账`）数量判定，同目录多篇 `单篇` 仍属 `standalone_docs`；任意单文件 `≥ 2` 个 `#baseline` 报 `DUPLICATE_BASELINE`，任何拓扑下 `live_handoff` 含 `#baseline` 均报 `HANDOFF_FORBIDDEN_BASELINE`。
-5. **共享待办半完成误核销与视图 2 跨篇外溢陷阱**：多条目共享同一复合 Handoff 待办时必须全部通过 3A+3B+3C 才准进 3D；写后终验须严守「第一层载体级 vs 第二层逐待办隔离」与「视图 2 按该文件自身实证归因铁律」——同待办仅他篇覆回旧稿时，未漂移且自身依据与 `check` 完好的本篇严禁误贴「关联现状依据已失效」。
-6. **规则素材库换归因裂卡、归属更正虚增复发与移卡中断误判陷阱**：区分 `完整性指纹`（防残缺）与 `现场事实指纹`（防换归因裂卡）；废除「不同已知项目 ⇒ 必独立」错误前提；以 `关联原事件编号` 并根计 1 次、以 `effective_project(root)` 覆盖误记旧项目；档位 2 命中 `01/02` 条件只读 `03/` 时严格以 `本卡编号 ∈ 终态 RE-*.归结卡片` 判真移卡中断，以 `latest_terminal_re(root)` 报最新根决定，绝不把结案后新增补充卡谎报为上次移卡中断。
+| 上游旧项 / 候选路线 | 本仓裁决 | 否决或覆盖原因 | 唯一重看条件 |
+|---|---|---|---|
+| **自动扫描/修改项目规则链与四端全局规则** | 永久移除 | 9 项项目规则路径与四端全局规则属用户深度自定义资产；使命 B 仅蓄能与出决策包并永久硬暂停，绝不代改规则 | 永不在本技能内开放直接改规则（仅允许在技能外另起授权任务修改） |
+| **触碰 `~/.codex/skills/`** | 永久硬排除 | Codex 全局技能目录受四端全局规则根词法 + `realpathSync` 硬保护 | 永不放开 |
+| **自动读写 Agent 机器记忆** | 永久移除 | 机器记忆属宿主私域状态；本技能聚焦现役活文档与显式规则素材库 | 仅当宿主开放统一只读标准且经用户明确拍板时重看 |
+| **固定单路径交接或无门禁核销** | 坚决覆盖 | 实盘 Handoff 文件名多样且需防半完成误核销；采用职责优先分类 + `verify` 写前/写后快照门禁与两层隔离三视图 | 永不回退为写死路径或跳过写前/写后门禁 |
+| **自动触发与默认自派子代理** | 坚决覆盖 | 文档落盘属低频高影响写盘且须遵守 `NO_SUBAGENT_USE`；采用手动三锁与主会话单兵默认 | 仅当用户显式变更触发策略或单次授权委派时重看 |
 
 ## 四、滚动演进简账（保留最近 5 轮）
 
-- **`2026-12-17`（`v3.0.0` 自主双使命架构与单一统一引擎重构）**：正式升级为自主架构基线；以单一零依赖 Node.js 引擎 `scripts/doc-tool.mjs`（`inventory` / `check` / `snapshot`，配合 `tests/doc-tool.test.mjs`）全面取代早期 `v2.0.0` 的 `scripts/audit-inventory.sh` + `scripts/check-doc-health.mjs` 双脚本（并由 `--archive-dir` / `--max-scan` + `--max-display` 取代旧 `--draft-dir` / `--max-md`）；落地四档权限矩阵、9 项规则路径硬排除与跨链零读、职责优先识别与否定支配跨度内括号规范化（含闭合括内并列词开头反例）、双载体同权现状/历史快照区分与 3A→3D 四节点全周期保鲜闭环、两层写后隔离与视图 2 按文件自身实证归因、以及使命 B 单一权威规则素材库协议与起步模板包 `assets/rule-vault-template/`。
-- **`2026-12-17`（`v2.0.0` `doc-vibe-map` 地图与 Handoff 专职引擎重构）**：引入手动三锁、5 准入/5 拒收沉淀尺、可批注 `.md` 提案单、四路输入兼容无 Git 纯文档，彻底剥离对自定义规则链的扫描与修改。
+- **`2026-12-20`（`v4.0.0` 正交双引擎净仓重构与上游 7 项精华全量吸收）**：以正交双引擎重构全仓至 13 文件精简架构——`scripts/doc-tool.mjs` 精简重构并新增 `verify`（写前 5 条件闸门 + 写后三视图与 `delta_lines`）、`stale_copy_candidates`、`--retired`（`RETIRED_TERM_RESIDUE`）、`MISSING_REFERENCED_PATH`、凭据零读保护与 25 项完整诊断码；新增 `scripts/vault-tool.mjs`（`template` / `init` / `capture` / `status` / `close`）将使命 B 的硬脱敏、规范哈希幂等、坏卡容错与原子结案全面脚本化并内置规范模板；参考文档收敛为 3 份，回归测试统一为 `tests/neat-freak.test.mjs`；完整吸收上游 `neat-freak` 7 项核心精华并建立 `UPGRADE.md` 一句话上游同步通道。
+- **`2026-12-17`（`v3.0.0` 双使命与单一只读引擎初版）**：以单一 Node.js 只读引擎取代早期 `v2.0.0` 双脚本（`audit-inventory.sh` 与 `check-doc-health.mjs`），建立四档权限矩阵、9 项规则路径硬排除、双载体快照保鲜闭环与规则素材库协议。
+- **`2026-12-17`（`v2.0.0` `doc-vibe-map` 与 Handoff 专职治理重构）**：引入手动三锁、5 准入/5 拒收筛选尺、可批注 `.md` 提案单与无 Git 纯文档支持，彻底剥离对自定义规则链的扫描与改写。

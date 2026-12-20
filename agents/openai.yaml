@@ -1,6 +1,6 @@
 interface:
   display_name: "waa Neat Freak"
-  short_description: "Manual-only doc sync, handoff gate, and rule-card vault"
-  default_prompt: "Use $waa-neat-freak to sync living docs and handoff via scripts/doc-tool.mjs or review rule-evolution cards without ever modifying custom rule chains."
+  short_description: "Manual-only doc sync, handoff gate, vault & upstream sync"
+  default_prompt: "Use $waa-neat-freak to sync living docs and handoff via scripts/doc-tool.mjs, capture or review rule cards via scripts/vault-tool.mjs without mutating rules, or run read-only upstream sync via UPGRADE.md."
 policy:
   allow_implicit_invocation: false

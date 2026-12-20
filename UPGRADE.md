@@ -1,51 +1,56 @@
-# waa-neat-freak 自升级与外部标杆吸收协议
+# waa-neat-freak 上游同步与受控升级协议
 
-当本技能需要按新实践升级、吸收外部高价值标杆（使命 B 的 Route B），或宿主 `doc-vibe-map` 规范发生结构性演进时，按本协议执行只读评估与受控升级。日常文档治理从 [SKILL.md](SKILL.md) 进入，不读本文件。读取本文件不授予改文件、联网、委派、安装或远端写入权限。
+当用户说「`neat-freak 有更新，waa-neat-freak 需要做适配更新`」「`上游 neat-freak 有更新`」「`doc-vibe-map 有更新`」或要求评估外部标杆升级本技能时，按本协议执行只读评估与受控升级。日常文档治理从 [SKILL.md](SKILL.md) 进入，不读本文件。读取本文件不授予改文件、联网、委派、安装或远端写入权限。
 
-演进基线、已否决项重看表与架构暗礁见 [演进基线台账](UPSTREAM-BASELINE.md)。
+上游索引、7 项已吸收精华映射与已否决重看表见 [UPSTREAM-BASELINE.md](UPSTREAM-BASELINE.md)；第三方署名与许可原文见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-## 一、升级守恒的六条不变量
+## 一、升级守恒的五条不变量
 
-1. **手动三锁零常驻开销**：保持 `disable-model-invocation: true` + `agents/openai.yaml`（`allow_implicit_invocation: false`、`short_description` 25–64 字符）+ `MANUAL-ONLY.` 前缀。
-2. **四档权限与规则链永久零修改墙**：绝不恢复自动扫描或改写 9 项项目规则路径、四端全局规则、`~/.codex/skills/` 与机器生成记忆；使命 A / 存卡模式连跨链规则正文也零读取（仅 `stat` 判存在，含锚点披露 `ANCHOR_UNVERIFIED_PROTECTED_RULE`）。
-3. **单一零依赖引擎同核驱动**：保持 Node.js >= 18 零外部依赖的单一脚本 `scripts/doc-tool.mjs`（`inventory` / `check` / `snapshot`），维持 `--archive-dir` 剪枝、`--max-display` 与 `--max-scan`（`max_scan + 1` 探针）解耦、职责优先识别、多单篇与地图树拓扑解耦及 4 态裁决（`full_pass` / `partial_pass` / `blocked` / `failed`）。
-4. **双载体同权保鲜与 3A→3D 防丢闭环**：保持 `.md` 提案与对话确认同权执行双向快照与 5 条件 Fail-Closed 闸门、现状核实 vs 固定历史快照区分、3A→3B→3C→3D 四节点保鲜、两层写后隔离、三张互不撒谎独立视图与视图 2 按该文件自身实证归因铁律（零自动全盘回滚、零持续后台监控）。
-5. **单一权威素材库与四分支内容校验幂等**：保持 `~/.config/waa-neat-freak/rule_vault_root` 4 分支保护与 `暂未入库` 降级、原子写 4 项回读校验、写前全量检坏件、双指纹四分支幂等、条件只读 `03/` 与 `latest_terminal_re(root)`、永久硬暂停绝不代改规则。
-6. **单技能净仓、四端零强依赖与 MIT 合规**：保持单技能独立仓、Claude Code / Codex / OpenCode / Antigravity 四端无强依赖独立运行、`NO_SUBAGENT_USE` 默认单兵（委派单句外指 `waa-agent-delegation`）以及 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 完整署名。
+1. **手动三锁零常驻开销**：保持 `disable-model-invocation: true`、`agents/openai.yaml`（`allow_implicit_invocation: false`、`short_description` 25–64 字符）与 `MANUAL-ONLY.` 前缀。
+2. **规则链与凭据永久零修改墙**：绝不恢复自动扫描或改写 9 项项目规则路径、四端全局规则、`~/.codex/skills/`、机器记忆与凭据文件；使命 A 与存卡模式跨链零读正文。
+3. **正交双引擎零外部依赖**：保持 Node.js >= 18 标准库零依赖的 `scripts/doc-tool.mjs`（严格只读活文档与门禁引擎）与 `scripts/vault-tool.mjs`（确定性规则素材库引擎），不合并越权、不引入第三方 npm 包。
+4. **写前门禁与防丢闭环**：保持双载体同权快照、`doc-tool.mjs verify` 写前 5 条件 Fail-Closed、母本落盘过 `check` 再核销 Handoff、`verify --after` 三张独立视图与 `Δ lines` 核验。
+5. **四端独立自足与 MIT 合规**：保持 Claude Code / Codex / OpenCode / Antigravity 四端无强依赖独立运行、`NO_SUBAGENT_USE` 默认单兵以及 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 完整署名。
 
-## 二、四问价值标尺（同样适用于 Route B 外部标杆评估）
+## 二、四问价值标尺（Q1–Q4）
 
 | 步序 | 核心判问 | 过线标准 |
 |---|---|---|
-| **Q1 真问题** | 改动是否解决真实漏改、误改、身份误判、漂移漏检或规则盲区？ | 能给出具体可复现反例或失效路径才继续；无硬证据直接输出 `本轮不改` |
-| **Q2 最小载体** | 应落入一句约束、按需参考，还是窄而确定的引擎逻辑？ | 优先级：`删冗余 > 改一句规则 > 按需参考 > 极窄确定性脚本逻辑`（不新增多余脚本） |
-| **Q3 不变量校验** | 是否触碰上述六条不变量（尤其规则链零修改、手动三锁、无 Git 兼容与零全盘回滚）？ | 冲突时剥离原理做适配，绝不破坏本仓护栏 |
-| **Q4 可证伪验收** | 改动能否通过正负控自动化回归测试与静态一致性校验？ | 引擎改动必先补可失败单测至 `tests/doc-tool.test.mjs`；文档改动必过 `doc-tool.mjs check` 与链接/格式检查 |
+| **Q1 剥壳看内核** | 剥离上游提示词包装、依赖与写法后，该项解决的是否为真实高频漏改、误改、漂移或体验短板？ | 能给出具体反例或失效路径才继续；无硬证据直接判定 `本轮不改` |
+| **Q2 机械底线入脚本 vs 语义上限入参考** | 该内核属于可机械判定的确定性底线，还是依赖语境的语义判断？ | 确定性底线入 `scripts/doc-tool.mjs` 或 `scripts/vault-tool.mjs`，语义上限入 `references/*.md`；优先级：`删冗余 > 改一句 > 按需参考 > 窄脚本逻辑` |
+| **Q3 守恒不变量** | 是否触碰上述五条不变量（尤其规则链零修改、手动三锁、无 Git 兼容与零写盘只读引擎）？ | 冲突时剥离原理做合规适配，绝不破坏本仓护栏 |
+| **Q4 可证伪正负控验收** | 能否写出可失败的正负控测试并通过全仓一致性校验？ | 脚本改动必先补单测至 `tests/neat-freak.test.mjs`；文档改动必过 `doc-tool.mjs check .` |
 
-## 三、受控升级状态机（S0 → S5）
+## 三、一句话上游同步状态机（S0 → S5）
 
-用户显式发起本技能升级或评估外部标杆时，按六态执行。**`S0` 至 `S3` 严格只读零写盘，`S3` 必须硬暂停等待用户拍板。**
+**`S0` 至 `S3` 严格只读零写盘，`S3` 必须硬暂停等待用户拍板。整个升级流程完全绕过 `rule_vault_root` 指针与规则素材库，不触碰任何素材库路径。**
 
-### S0 · 定位参考源与核查现场
-确认本地或已获准只读访问的参考源，只读检查本仓 `git status`；缺可读源或需联网核验时先请求单次只读授权，绝不猜测编造。
+### S0 · 自动发现参考源与只读核查
+1. 优先只读检查本地 CC-Switch 上游雷达 `~/.cc-switch/skills/neat-freak/`（或用户显式提供的本地路径、diff、`doc-vibe-map` 规范文件）。
+2. 当网络可用且已获只读联网许可时，可核查上游 `KKKKhazix/khazix-skills`（`neat-freak/`）最新提交哈希与差异；离线或未获联网授权时，诚实标明「基于本地雷达快照评估（远端提交哈希未在线核验）」，绝不编造提交哈希。
+3. 只读检查本仓 `git status`，识别既有未提交改动归属，绝不覆写他人改动。
 
-### S1 · 对照演进基线与重看表
-读取 [演进基线台账](UPSTREAM-BASELINE.md)；命中已否决重看表且未触发「唯一重看条件」的旧分歧直接跳过。
+### S1 · 对照基线与已否决重看表
+读取 [UPSTREAM-BASELINE.md](UPSTREAM-BASELINE.md) 的上游依赖索引、7 项已吸收精华映射表与已否决重看表；命中既定否决项且未触发「唯一重看条件」的旧分歧直接沿用裁决跳过，不反复拉锯。
 
-### S2 · 全量差异拆解与去重评估
-逐项套用**四问价值标尺**，并与本地规则素材库已有集群去重，给出单边裁决：`采纳适配`、`仅取原则落参考` 或 `坚决舍弃`。凡涉及改许可、自动改规则链或新增写盘/删文件脚本者置顶标高危。
+### S2 · 全量差异拆解与四问裁决
+枚举基线到目标版本的全部实质变化，逐项过 **Q1–Q4**，标出精华内核、剥离糟粕、目标落点（`SKILL.md` / `references/*.md` / `scripts/doc-tool.mjs` / `scripts/vault-tool.mjs`）及单边推荐：`采纳适配`、`仅取原则落参考` 或 `坚决舍弃`。凡涉及许可变化、自动改规则链或新增写盘删文件行为置顶标高危。
 
-### S3 · 提交决策包并硬暂停（0 写盘）
-提交变更速览、逐项取舍表、最强反驳点与待拍板清单并暂停；全部无需合入则直接说明 `本轮不改` 结束。
+### S3 · 输出四段式决策包并硬暂停（0 写盘）
+向用户提交紧凑四段式决策包后**立即硬暂停**：
+1. **变更速览**：基线→目标版本/快照来源、实质新增项数、重看表跳过项数、高危或离线核验提醒；
+2. **逐项取舍表**：编号、上游变化、精华内核、单边推荐、脚本/参考落点与风险；
+3. **最强反驳点**：说明为何上述推荐可能过度改动或过于保守；
+4. **待拍板清单**：仅列需用户授权的落盘项或只读联网核验项；若均无需合入，直接说明 `本轮不改` 结束。
 
 ### S4 · 获批后按单源实施
-仅改获批范围；若改 `scripts/doc-tool.mjs` 须同步在 `tests/doc-tool.test.mjs` 增补正负控用例；过程草稿绝不写入公开技能仓。
+仅修改用户明确批准的范围；脚本改动同步在 `tests/neat-freak.test.mjs` 增补正负控用例；日常文档只写现行有效行为，考据与历史留给 [UPSTREAM-BASELINE.md](UPSTREAM-BASELINE.md)。
 
 ### S5 · 验收与基线收口
-依次运行以下命令确认全通，并同步刷新 [UPSTREAM-BASELINE.md](UPSTREAM-BASELINE.md) 演进简账：
+依次运行以下命令确认全通、相对链接零断裂且全仓零本机绝对家目录路径泄露，随后同步更新 [UPSTREAM-BASELINE.md](UPSTREAM-BASELINE.md)（有许可变化时同步更新 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）：
 
 ```bash
-node --test tests/doc-tool.test.mjs
+node --test tests/neat-freak.test.mjs
 node scripts/doc-tool.mjs check .
 ```
 
