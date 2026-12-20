@@ -40,8 +40,8 @@
 ## 四、双向残名清扫
 
 凡涉及模块改名、旧脚本退役、旧配置键或废弃术语替换，执行双向清扫：
-1. **写前全搜**：先检索活跃文档中旧名称的全部出现位，将需要同步替换的现役段落纳入本轮改动范围（`演进台账` 与历史章节除外）。
-2. **写后机检**：落盘后运行 `node scripts/doc-tool.mjs check [targetDir] --retired <old1,old2>`，确认非演进历史区的 `RETIRED_TERM_RESIDUE` 为 0。
+1. **写前全搜**：先检索活跃文档中旧名称的全部出现位，将需要同步替换的现役段落纳入本轮改动范围（`演进台账`、`活 Handoff` 与历史章节除外）。
+2. **写后机检**：落盘后运行 `node scripts/doc-tool.mjs check [targetDir] --retired <old1,old2>`，确认非演进台账、非活 Handoff、非历史区的 `RETIRED_TERM_RESIDUE` 为 0。
 
 ## 五、`doc-vibe-map` 落点、双区协同与兜底红线
 

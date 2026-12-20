@@ -67,7 +67,7 @@ function withChmod(targetPath, mode, fn) {
 // T1: Protected Rules (9 Paths + Env Roots) & Credentials Zero-Read Guard
 // ============================================================================
 test('T1: 9 project rule paths, symlinked rule parents, env global roots & credentials are zero-read', () => {
-  assert.equal(TOOL_VERSION, '4.0.0');
+  assert.equal(TOOL_VERSION, '4.0.1');
   const tmp = makeTmpDir();
   try {
     writeFile(tmp, 'README.md', '# Clean Doc\n\nOK.\n');
@@ -500,7 +500,16 @@ test('T9: stale_copy_candidates, --retired active vs history sweep & MISSING_REF
         '- 2026-12-20：从 old_cmd_v1 迁到 new_cmd_v2。',
         '## 二、现役接口',
         '这里又残留了 old_cmd_v1。',
+        '## 四、滚动演进简账（保留最近 5 轮）',
+        '- 历史简账记录 old_cmd_v1 退役背景。',
+        '## 五、现役运维',
+        '运维段再次残留 old_cmd_v1。',
       ].join('\n'),
+    );
+    writeFile(
+      tmp,
+      'handoff.md',
+      '# 交接工作台\n<!-- doc-vibe-map\n角色：活交接工作台\n-->\n- [ ] T1：清扫旧命令 old_cmd_v1\n',
     );
     writeFile(
       tmp,
@@ -519,8 +528,9 @@ test('T9: stale_copy_candidates, --retired active vs history sweep & MISSING_REF
     const chk = runCheck({ targetDir: tmp, retired: ['old_cmd_v1'] });
     assert.equal(chk.exitCode, 1);
     const retiredErrs = chk.result.errors.filter((e) => e.code === 'RETIRED_TERM_RESIDUE');
-    assert.equal(retiredErrs.length, 2);
-    assert.deepEqual(retiredErrs.map((e) => e.line), [3, 7]);
+    assert.equal(retiredErrs.length, 3);
+    assert.ok(retiredErrs.every((e) => e.file === 'doc.md'));
+    assert.deepEqual(retiredErrs.map((e) => e.line), [3, 7, 11]);
     assert.ok(chk.result.warnings.some((w) => w.code === 'MISSING_REFERENCED_PATH' && w.message.includes('scripts/ghost.mjs')));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -713,7 +723,7 @@ test('T10: verify pre-write 5-condition gate, shared TODO gating, --after 3 view
 // T11: vault-tool.mjs Full Lifecycle (Init, Hard Redaction, Idempotency, Fault-Tolerance, Status, Close)
 // ============================================================================
 test('T11: vault-tool.mjs init, hard redaction, cross-session idempotency, malformed tolerance & atomic close', () => {
-  assert.equal(VAULT_TOOL_VERSION, '4.0.0');
+  assert.equal(VAULT_TOOL_VERSION, '4.0.1');
   const tmp = makeTmpDir('waa-neat-vault-test-');
   const cfgDir = path.join(tmp, 'cfg');
   const vaultDir = path.join(tmp, 'vault');
@@ -962,10 +972,32 @@ test('T12: waa-neat-freak repo has exact 13 files, 0 /Users/ leaks, 25/25 code p
     assert.ok(gateMd.includes(`\`${code}\``), `Missing code ${code} in references/proposal-and-gate.md`);
   }
 
-  // Self-check repo with doc-tool.mjs check -> full_pass
-  const selfChk = runCheck({ targetDir: REPO_ROOT });
-  assert.equal(selfChk.exitCode, 0);
-  assert.equal(selfChk.result.verdict, 'full_pass');
-  assert.equal(selfChk.result.errors.length, 0);
-  assert.equal(selfChk.result.warnings.length, 0);
+  // Self-check repo with doc-tool.mjs check -> full_pass (portable when installed under protected global roots like ~/.gemini)
+  if (isProtectedRulePath(REPO_ROOT)) {
+    const blockedSelf = runCheck({ targetDir: REPO_ROOT });
+    assert.equal(blockedSelf.exitCode, 1);
+    assert.equal(blockedSelf.result.verdict, 'blocked');
+    assert.ok(blockedSelf.result.warnings.some((w) => w.code === 'PROTECTED_RULE_TARGET'));
+    const tmpCopy = makeTmpDir('waa-neat-self-copy-');
+    try {
+      for (const rel of actualFiles) {
+        const dst = path.join(tmpCopy, rel);
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.copyFileSync(path.join(REPO_ROOT, rel), dst);
+      }
+      const selfChk = runCheck({ targetDir: tmpCopy });
+      assert.equal(selfChk.exitCode, 0);
+      assert.equal(selfChk.result.verdict, 'full_pass');
+      assert.equal(selfChk.result.errors.length, 0);
+      assert.equal(selfChk.result.warnings.length, 0);
+    } finally {
+      fs.rmSync(tmpCopy, { recursive: true, force: true });
+    }
+  } else {
+    const selfChk = runCheck({ targetDir: REPO_ROOT });
+    assert.equal(selfChk.exitCode, 0);
+    assert.equal(selfChk.result.verdict, 'full_pass');
+    assert.equal(selfChk.result.errors.length, 0);
+    assert.equal(selfChk.result.warnings.length, 0);
+  }
 });

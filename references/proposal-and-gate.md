@@ -77,7 +77,7 @@ node scripts/doc-tool.mjs verify [targetDir] [--proposal <file>] [--expect <spec
 | `VIBE_MAP_MISSING_STOPLINE` | Error (`failed`) | 带契约头的 `trunk` / `branch` 缺少双区停视线 `---`；在契约头后补齐停视线 |
 | `VIBE_MAP_UPPER_LINK` | Error (`failed`) | 带契约头文档的上区出现 Markdown 链接或自动 URL；移至下区或改写为纯文本 |
 | `VIBE_MAP_UPPER_TECH_LITERAL` | Error (`failed`) | 带契约头文档的上区出现行内代码、文件路径、PR/SHA、全大写常量或 `--flag`；移至下区 |
-| `RETIRED_TERM_RESIDUE` | Error (`failed`) | 非演进/历史章节命中 `--retired` 声明的退役术语；双向清扫替换为新术语 |
+| `RETIRED_TERM_RESIDUE` | Error (`failed`) | 非演进台账、非活 Handoff 的非历史章节命中 `--retired` 声明的退役术语；双向清扫替换为新术语 |
 | `UNKNOWN_CONTRACT_ROLE` | Blocked (`blocked`) | 契约头否定歧义、多角色冲突或疑似交接文档无法确认身份；人工裁定后再执行 |
 | `ENTRY_UNREADABLE` | Blocked (`blocked`) | 入口目录无读权限；检查路径权限 |
 | `ENTRY_NOT_DIRECTORY` | Blocked (`blocked`) | 指定目标路径非目录；更正 `targetDir` |

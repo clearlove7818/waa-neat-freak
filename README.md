@@ -1,6 +1,6 @@
 # waa-neat-freak
 
-手动三锁（`MANUAL-ONLY`）的正交双引擎 Agent Skill（`v4.0.0`），以零依赖只读引擎 `scripts/doc-tool.mjs` 驱动活文档蒸馏、存量冷审计与 Handoff 防丢核销，以零依赖脚本 `scripts/vault-tool.mjs` 承接显式规则素材库沉淀与复盘，全程死守「绝不修改用户自定义规则链」硬边界。
+手动三锁（`MANUAL-ONLY`）的正交双引擎 Agent Skill（`v4.0.1`），以零依赖只读引擎 `scripts/doc-tool.mjs` 驱动活文档蒸馏、存量冷审计与 Handoff 防丢核销，以零依赖脚本 `scripts/vault-tool.mjs` 承接显式规则素材库沉淀与复盘，全程死守「绝不修改用户自定义规则链」硬边界。
 
 本技能持续以开源 [`KKKKhazix/khazix-skills`](https://github.com/KKKKhazix/khazix-skills)（`neat-freak/`，MIT）作为上游演进参考并支持一句话只读同步评估（见 [UPGRADE.md](UPGRADE.md) 与 [UPSTREAM-BASELINE.md](UPSTREAM-BASELINE.md)），署名与完整 MIT 许可原文见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
@@ -67,7 +67,7 @@ node scripts/vault-tool.mjs close --input <jsonFile|-> [--vault <dir>] [--json]
 
 ```text
 waa-neat-freak/
-├── SKILL.md                           # 手动三锁总控入口（v4.0.0，≤ 105 行）
+├── SKILL.md                           # 手动三锁总控入口（v4.0.1，≤ 105 行）
 ├── README.md                          # 定位说明、四端调用、双引擎命令与目录索引
 ├── LICENSE                            # 本仓 MIT 许可
 ├── THIRD_PARTY_NOTICES.md             # 上游 khazix-skills 署名与 MIT 许可原文

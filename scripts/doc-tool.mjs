@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * waa-neat-freak v4.0.0 — Zero-Dependency Read-Only Document Engine
+ * waa-neat-freak v4.0.1 — Zero-Dependency Read-Only Document Engine
  * Subcommands (0 disk writes): inventory | check | snapshot | verify
  * Node.js >= 18 ESM, stdlib only (fs, path, crypto, child_process, url).
  */
@@ -11,7 +11,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-export const TOOL_VERSION = '4.0.0';
+export const TOOL_VERSION = '4.0.1';
 
 const DEFAULT_MAX_DISPLAY = 200, DEFAULT_MAX_SCAN = 5000, DEFAULT_ARCHIVE_DIR = '过程文件', MAX_CHANGED_DISPLAY = 50;
 
@@ -432,7 +432,7 @@ const UPPER_TECH_PATTERNS = [
   ['PR ref', /\bPR\s*#\d+\b/], ['commit ref', /\b[A-Za-z0-9_./-]+@[0-9a-f]{7,40}\b/],
   ['machine identifier', /\b[A-Z][A-Z0-9]{1,}(?:_[A-Z0-9]{2,})+\b/], ['CLI flag', /(?<![A-Za-z0-9_-])--[a-z0-9][a-z0-9-]+\b/],
 ];
-const HISTORY_HEADING_RE = /^#{2,6}\s*(?:(?:\d+(?:\.\d+)*|[一二三四五六七八九十]+)[.、．\s]+)?(?:演进|历史|变更记录|Changelog)/i;
+const HISTORY_HEADING_RE = /^#{2,6}\s*(?:(?:\d+(?:\.\d+)*|[一二三四五六七八九十]+)[.、．\s]+)?(?:滚动|版本|迭代|历史)?(?:演进|历史|变更记录|变更日志|Changelog)/i;
 const CLEAN_REL_PATH_RE = /^(?:\.\/)?([A-Za-z0-9_-][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_.-]+)+\.(?:mjs|js|ts|tsx|py|sh|json|yaml|yml|md|go|rs))$/;
 
 export function runCheck(options = {}) {
@@ -528,7 +528,7 @@ export function runCheck(options = {}) {
       } else if (!stopLineNo && (doc.role === 'trunk' || doc.role === 'branch')) err('VIBE_MAP_MISSING_STOPLINE', doc.path, 1, `doc-vibe-map (${doc.role}) has no standalone --- stop-line`);
     }
 
-    if (retiredTerms.length && doc.role !== 'ledger') {
+    if (retiredTerms.length && doc.role !== 'ledger' && doc.role !== 'live_handoff') {
       let skipHistLevel = 0;
       for (const item of doc.processedLines) {
         if (item.lineNo <= doc.frontmatterEndLine) continue;

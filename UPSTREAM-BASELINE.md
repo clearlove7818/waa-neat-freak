@@ -37,6 +37,7 @@
 
 ## 四、滚动演进简账（保留最近 5 轮）
 
+- **`2026-12-21`（`v4.0.1` 实跑边界补丁）**：修复 `--retired` 扫描误伤 `live_handoff` 迁移待办导致的核销死锁，放宽历史标题正则以识别带定语前缀的演进/历史小节（如 `滚动演进简账`、`版本演进`），并令 T12 自检在安装目录（`~/.gemini/config/skills/` 等受保护全局规则根下）具备零读阻断断言与临时副本便携自检能力。
 - **`2026-12-20`（`v4.0.0` 正交双引擎净仓重构与上游 7 项精华全量吸收）**：以正交双引擎重构全仓至 13 文件精简架构——`scripts/doc-tool.mjs` 精简重构并新增 `verify`（写前 5 条件闸门 + 写后三视图与 `delta_lines`）、`stale_copy_candidates`、`--retired`（`RETIRED_TERM_RESIDUE`）、`MISSING_REFERENCED_PATH`、凭据零读保护与 25 项完整诊断码；新增 `scripts/vault-tool.mjs`（`template` / `init` / `capture` / `status` / `close`）将使命 B 的硬脱敏、规范哈希幂等、坏卡容错与原子结案全面脚本化并内置规范模板；参考文档收敛为 3 份，回归测试统一为 `tests/neat-freak.test.mjs`；完整吸收上游 `neat-freak` 7 项核心精华并建立 `UPGRADE.md` 一句话上游同步通道。
 - **`2026-12-17`（`v3.0.0` 双使命与单一只读引擎初版）**：以单一 Node.js 只读引擎取代早期 `v2.0.0` 双脚本（`audit-inventory.sh` 与 `check-doc-health.mjs`），建立四档权限矩阵、9 项规则路径硬排除、双载体快照保鲜闭环与规则素材库协议。
 - **`2026-12-17`（`v2.0.0` `doc-vibe-map` 与 Handoff 专职治理重构）**：引入手动三锁、5 准入/5 拒收筛选尺、可批注 `.md` 提案单与无 Git 纯文档支持，彻底剥离对自定义规则链的扫描与改写。

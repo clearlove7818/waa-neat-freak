@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-export const VAULT_TOOL_VERSION = '4.0.0';
+export const VAULT_TOOL_VERSION = '4.0.1';
 
 const DIRS = { pending: '01-待聚合素材', archived: '02-已吸收归档', evolution: '03-规则演进记录', templates: '模板' };
 const POINTER_FILE = 'rule_vault_root';

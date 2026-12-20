@@ -5,7 +5,7 @@ description: >-
   MANUAL-ONLY. 正交双引擎活文档蒸馏与规则蓄能技能（兼容单篇、多单篇与 doc-vibe-map 地图树，有无 Git 均适用）：使命 A 以零依赖只读引擎 scripts/doc-tool.mjs 统一盘点、任务后蒸馏与存量冷审计，经写前/写后 verify 门禁与承接体检更新长期母本并安全核销活 Handoff；使命 B 仅在显式勾选、直录或复盘时调用 scripts/vault-tool.mjs 幂等沉淀规则素材卡并产出《规则进化决策包》，永久硬暂停绝不修改任何自定义规则链；上游 neat-freak 或 doc-vibe-map 有更新、评估外部标杆升级本技能时仅读 UPGRADE.md 只读评估出决策包并硬暂停。
 compatibility: Requires filesystem access and Node.js >= 18 for zero-dependency scripts/doc-tool.mjs and scripts/vault-tool.mjs (falls back to manual_partial inspection without Node). Works independently across Claude Code, Codex, OpenCode, and Antigravity CLI with zero mandatory external skill or rule dependencies.
 metadata:
-  version: "4.0.0"
+  version: "4.0.1"
   category: doc-governance-and-rule-evolution
   upstream: "KKKKhazix/khazix-skills (neat-freak/ MIT)"
 ---
