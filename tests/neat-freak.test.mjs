@@ -1,18 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import {
   TOOL_VERSION,
   isProtectedRulePath,
+  classifyHeader,
   classifyDocument,
+  runSense,
   runInventory,
   runCheck,
   runSnapshot,
+  runFreeze,
   runVerify,
 } from '../scripts/doc-tool.mjs';
 import {
@@ -31,6 +35,59 @@ const REPO_ROOT = path.resolve(path.dirname(__filename), '..');
 const DOC_TOOL = path.join(REPO_ROOT, 'scripts', 'doc-tool.mjs');
 const VAULT_TOOL = path.join(REPO_ROOT, 'scripts', 'vault-tool.mjs');
 
+const CAN_ENFORCE_CHMOD =
+  process.platform !== 'win32' &&
+  (typeof process.getuid !== 'function' || process.getuid() !== 0);
+
+const ALL_29_DIAGNOSTIC_CODES = [
+  'BROKEN_LINK',
+  'BROKEN_ANCHOR',
+  'MISSING_BASELINE',
+  'DUPLICATE_BASELINE',
+  'MISPLACED_BASELINE',
+  'MISSING_TRUNK',
+  'DUPLICATE_TRUNK',
+  'HANDOFF_FORBIDDEN_BASELINE',
+  'PROCESS_ARCHIVE_LINK',
+  'VIBE_MAP_REVERSE_HANDOFF',
+  'UNREADABLE_FILE',
+  'VIBE_MAP_MISSING_STOPLINE',
+  'VIBE_MAP_UPPER_LINK',
+  'VIBE_MAP_UPPER_TECH_LITERAL',
+  'RETIRED_TERM_RESIDUE',
+  'UNKNOWN_CONTRACT_ROLE',
+  'ENTRY_UNREADABLE',
+  'ENTRY_NOT_DIRECTORY',
+  'INVALID_SCOPE',
+  'PROTECTED_RULE_TARGET',
+  'ANCHOR_UNVERIFIED_PROTECTED_RULE',
+  'PROTECTED_RULE_UNSTATTABLE',
+  'LINK_TO_UNCONFIRMED_HANDOFF_CANDIDATE',
+  'VIBE_MAP_EXTRA_HTML_ANCHOR',
+  'STANDALONE_BASELINE_IN_TREE',
+  'MISSING_REFERENCED_PATH',
+  'UNDATED_TEMPORAL_ASSERTION',
+  'STALE_PACKAGE_SCRIPT',
+  'STALE_CLI_FLAG',
+];
+
+const CHMOD_ONLY_CODES = new Set(['UNREADABLE_FILE', 'PROTECTED_RULE_UNSTATTABLE']);
+const observedCheckCodes = new Set();
+
+function recordCheckCodes(checkOut) {
+  for (const e of checkOut?.result?.errors || []) {
+    observedCheckCodes.add(e.code);
+  }
+  for (const w of checkOut?.result?.warnings || []) {
+    observedCheckCodes.add(w.code);
+  }
+  return checkOut;
+}
+
+function checkAndTrack(options = {}) {
+  return recordCheckCodes(runCheck(options));
+}
+
 function makeTmpDir(prefix = 'waa-neat-freak-test-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
@@ -42,32 +99,110 @@ function writeFile(root, rel, content) {
   return full;
 }
 
-function runCli(scriptPath, args, envExtra = {}, input = undefined) {
-  return spawnSync(process.execPath, [scriptPath, ...args], {
-    encoding: 'utf8',
-    env: { ...process.env, ...envExtra },
-    input,
+function buildIsolatedEnv(isoRoot, envExtra = {}) {
+  const env = { ...process.env };
+  delete env.CODEX_HOME;
+  delete env.CLAUDE_CONFIG_DIR;
+  delete env.WAA_NEAT_FREAK_CONFIG_DIR;
+  delete env.USERPROFILE;
+  const isoHome = path.join(isoRoot, 'home');
+  const isoXdg = path.join(isoRoot, 'xdg');
+  const isoTmp = path.join(isoRoot, 'tmp');
+  fs.mkdirSync(isoHome, { recursive: true });
+  fs.mkdirSync(isoXdg, { recursive: true });
+  fs.mkdirSync(isoTmp, { recursive: true });
+  env.HOME = isoHome;
+  env.XDG_CONFIG_HOME = isoXdg;
+  env.TMPDIR = isoTmp;
+  for (const [k, v] of Object.entries(envExtra || {})) {
+    if (v === undefined) {
+      delete env[k];
+    } else {
+      env[k] = v;
+    }
+  }
+  return env;
+}
+
+function runCli(scriptPath, args, envExtra = {}, inputOrOpts = undefined) {
+  const isoRoot = makeTmpDir('waa-nf-cli-env-');
+  try {
+    const opts =
+      inputOrOpts && typeof inputOrOpts === 'object' && !Buffer.isBuffer(inputOrOpts)
+        ? inputOrOpts
+        : { input: inputOrOpts };
+    const env = buildIsolatedEnv(isoRoot, envExtra);
+    return spawnSync(process.execPath, [scriptPath, ...args], {
+      encoding: 'utf8',
+      env,
+      cwd: opts.cwd,
+      input: opts.input,
+    });
+  } finally {
+    fs.rmSync(isoRoot, { recursive: true, force: true });
+  }
+}
+
+function runCliAsync(scriptPath, args, envExtra = {}, opts = {}) {
+  const isoRoot = makeTmpDir('waa-nf-cli-async-');
+  const env = buildIsolatedEnv(isoRoot, envExtra);
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [scriptPath, ...args], {
+      env,
+      cwd: opts.cwd,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.on('error', (err) => {
+      fs.rmSync(isoRoot, { recursive: true, force: true });
+      reject(err);
+    });
+    child.on('close', (status) => {
+      fs.rmSync(isoRoot, { recursive: true, force: true });
+      resolve({ status, stdout, stderr });
+    });
+    if (opts.input !== undefined) {
+      child.stdin.write(opts.input);
+    }
+    child.stdin.end();
   });
 }
 
 function withChmod(targetPath, mode, fn) {
+  if (!CAN_ENFORCE_CHMOD) {
+    return fn();
+  }
+  const origMode = fs.statSync(targetPath).mode & 0o777;
   fs.chmodSync(targetPath, mode);
   try {
     return fn();
   } finally {
     try {
-      fs.chmodSync(targetPath, 0o755);
+      fs.chmodSync(targetPath, origMode || 0o755);
     } catch {
       // ignore cleanup error
     }
   }
 }
 
+function makeContractDoc(headerLines) {
+  return `# 测试文档\n<!-- doc-vibe-map\n${headerLines.join('\n')}\n-->\n正文。\n`;
+}
+
 // ============================================================================
 // T1: Protected Rules (9 Paths + Env Roots) & Credentials Zero-Read Guard
 // ============================================================================
 test('T1: 9 project rule paths, symlinked rule parents, env global roots & credentials are zero-read', () => {
-  assert.equal(TOOL_VERSION, '4.0.1');
+  assert.equal(TOOL_VERSION, '5.0.0');
   const tmp = makeTmpDir();
   try {
     writeFile(tmp, 'README.md', '# Clean Doc\n\nOK.\n');
@@ -95,7 +230,6 @@ test('T1: 9 project rule paths, symlinked rule parents, env global roots & crede
     ];
     for (const rd of ruleDirs) writeFile(tmp, rd, '# dir rule\n');
 
-    // Credentials blocked vs .env.example allowed
     const envPath = writeFile(tmp, '.env', 'OPENAI_API_KEY=sk-topsecret1234567890\n');
     const envLocal = writeFile(tmp, '.env.local', 'DB_PASS=secret\n');
     const envExample = writeFile(tmp, '.env.example', 'OPENAI_API_KEY=\n');
@@ -103,14 +237,12 @@ test('T1: 9 project rule paths, symlinked rule parents, env global roots & crede
     const keyPath = writeFile(tmp, 'certs/tls.key', 'PRIVATE\n');
     const sshKey = writeFile(tmp, 'keys/id_rsa', 'PRIVATE\n');
 
-    // Parent symlink to protected rule directory
     fs.symlinkSync(path.join(tmp, '.claude'), path.join(tmp, 'policy-link'));
     const viaLink = path.join(tmp, 'policy-link', 'rules', 'c.md');
 
-    // chmod 000 on rule file & dir proves zero open/read during scan
     withChmod(path.join(tmp, 'AGENTS.md'), 0o000, () => {
       withChmod(path.join(tmp, '.claude'), 0o000, () => {
-        const chk = runCheck({ targetDir: tmp });
+        const chk = checkAndTrack({ targetDir: tmp });
         assert.equal(chk.exitCode, 0);
         assert.equal(chk.result.verdict, 'full_pass');
         assert.equal(chk.result.scanned_doc_count, 1);
@@ -118,18 +250,16 @@ test('T1: 9 project rule paths, symlinked rule parents, env global roots & crede
       });
     });
 
-    // Direct scan or --scope into protected rule dir -> BLOCKED
-    const blockedRoot = runCheck({ targetDir: path.join(tmp, '.claude') });
+    const blockedRoot = checkAndTrack({ targetDir: path.join(tmp, '.claude') });
     assert.equal(blockedRoot.exitCode, 1);
     assert.equal(blockedRoot.result.verdict, 'blocked');
     assert.equal(blockedRoot.result.warnings[0].code, 'PROTECTED_RULE_TARGET');
     assert.equal(blockedRoot.result.scanned_doc_count, 0);
 
-    const blockedScope = runCheck({ targetDir: tmp, scope: 'policy-link' });
+    const blockedScope = checkAndTrack({ targetDir: tmp, scope: 'policy-link' });
     assert.equal(blockedScope.exitCode, 1);
     assert.equal(blockedScope.result.warnings[0].code, 'PROTECTED_RULE_TARGET');
 
-    // Snapshot refuses credentials & symlinked rules with 0 bytes read, allows .env.example
     const snap = runSnapshot([envPath, envLocal, ocJson, keyPath, sshKey, viaLink, envExample]);
     const byBase = Object.fromEntries(snap.result.files.map((f) => [path.basename(f.input), f]));
     for (const blocked of ['.env', '.env.local', 'opencode.json', 'tls.key', 'id_rsa', 'c.md']) {
@@ -141,7 +271,6 @@ test('T1: 9 project rule paths, symlinked rule parents, env global roots & crede
     assert.equal(byBase['.env.example'].readable, true);
     assert.equal(byBase['.env.example'].lines, 1);
 
-    // Env-var global roots ($CODEX_HOME, $CLAUDE_CONFIG_DIR, $XDG_CONFIG_HOME)
     const customCodex = path.join(tmp, 'custom-codex');
     const customClaude = path.join(tmp, 'custom-claude');
     const customXdg = path.join(tmp, 'custom-xdg');
@@ -185,18 +314,19 @@ test('T2: cross-links to protected rules use stat-only without reading body', ()
 
     withChmod(path.join(tmp, 'AGENTS.md'), 0o000, () => {
       withChmod(path.join(tmp, '.claude'), 0o000, () => {
-        const chk = runCheck({ targetDir: tmp });
+        const chk = checkAndTrack({ targetDir: tmp });
         assert.equal(chk.exitCode, 0);
         assert.equal(chk.result.verdict, 'full_pass');
         const warnCodes = chk.result.warnings.map((w) => w.code);
         assert.ok(warnCodes.includes('ANCHOR_UNVERIFIED_PROTECTED_RULE'));
-        assert.ok(warnCodes.includes('PROTECTED_RULE_UNSTATTABLE'));
+        if (CAN_ENFORCE_CHMOD) {
+          assert.ok(warnCodes.includes('PROTECTED_RULE_UNSTATTABLE'));
+        }
       });
     });
 
-    // Missing protected target still reports BROKEN_LINK
     writeFile(tmp, 'guide.md', '# Guide\nSee [missing](./CLAUDE.md).\n');
-    const missChk = runCheck({ targetDir: tmp });
+    const missChk = checkAndTrack({ targetDir: tmp });
     assert.equal(missChk.exitCode, 1);
     assert.ok(missChk.result.errors.some((e) => e.code === 'BROKEN_LINK'));
   } finally {
@@ -264,16 +394,15 @@ test('T3: YAML frontmatter does not blind stopline; upper-zone leaks fail while 
       ].join('\n'),
     );
 
-    const chk = runCheck({ targetDir: tmp });
+    const chk = checkAndTrack({ targetDir: tmp });
     assert.equal(chk.exitCode, 1);
     assert.equal(chk.result.verdict, 'failed');
     const branchErrs = chk.result.errors.filter((e) => e.file === 'branch.md');
     const techLines = branchErrs.filter((e) => e.code === 'VIBE_MAP_UPPER_TECH_LITERAL').map((e) => e.line);
-    assert.equal(techLines.length, 9, `Expected all 9 independent upper-zone literal lines caught, got: ${JSON.stringify(branchErrs)}`);
+    assert.equal(techLines.length, 9, `Expected 9 upper-zone literal lines caught, got: ${JSON.stringify(branchErrs)}`);
     assert.ok(branchErrs.some((e) => e.code === 'VIBE_MAP_UPPER_LINK'));
     assert.equal(chk.result.errors.filter((e) => e.file === 'trunk.md').length, 0);
 
-    // Fix branch upper zone -> full_pass
     writeFile(
       tmp,
       'branch.md',
@@ -290,13 +419,12 @@ test('T3: YAML frontmatter does not blind stopline; upper-zone leaks fail while 
         '下半区对齐 [基线](./trunk.md#baseline)。',
       ].join('\n'),
     );
-    const clean = runCheck({ targetDir: tmp });
+    const clean = checkAndTrack({ targetDir: tmp });
     assert.equal(clean.exitCode, 0);
     assert.equal(clean.result.verdict, 'full_pass');
 
-    // Missing stopline on branch -> VIBE_MAP_MISSING_STOPLINE error
     writeFile(tmp, 'branch.md', '# 专题分枝\n<!-- doc-vibe-map\n角色与主权：专题分枝\n-->\n没有停视线。\n');
-    const noStop = runCheck({ targetDir: tmp });
+    const noStop = checkAndTrack({ targetDir: tmp });
     assert.equal(noStop.exitCode, 1);
     assert.ok(noStop.result.errors.some((e) => e.code === 'VIBE_MAP_MISSING_STOPLINE'));
   } finally {
@@ -321,12 +449,12 @@ test('T4: githubSlug preserves consecutive dashes and duplicate heading suffixes
         '正确链接：[ok](#s0--检查项) 与 [dup](#重复节-1)。',
       ].join('\n'),
     );
-    const pass = runCheck({ targetDir: tmp });
+    const pass = checkAndTrack({ targetDir: tmp });
     assert.equal(pass.exitCode, 0);
     assert.equal(pass.result.verdict, 'full_pass');
 
     writeFile(tmp, 'a.md', '# Doc\n## S0 · 检查项\n错误单横杠：[bad](#s0-检查项)。\n');
-    const fail = runCheck({ targetDir: tmp });
+    const fail = checkAndTrack({ targetDir: tmp });
     assert.equal(fail.exitCode, 1);
     assert.ok(fail.result.errors.some((e) => e.code === 'BROKEN_ANCHOR'));
   } finally {
@@ -348,19 +476,17 @@ test('T5: .scratch/.cache/.turbo/coverage ignored by default; archive pruning & 
     writeFile(tmp, '过程文件/draft.md', '[broken](./nope.md)\n');
     fs.symlinkSync(path.join(tmp, '过程文件', 'draft.md'), path.join(tmp, 'active-link-to-archive.md'));
 
-    const chk = runCheck({ targetDir: tmp });
+    const chk = checkAndTrack({ targetDir: tmp });
     assert.equal(chk.exitCode, 0);
     assert.equal(chk.result.verdict, 'full_pass');
     assert.equal(chk.result.scanned_doc_count, 1);
     assert.equal(chk.result.archive_file_count, 1);
 
-    // --scope pointing directly into archive dir reads 0 bodies
-    const scopedArchive = runCheck({ targetDir: tmp, scope: '过程文件' });
+    const scopedArchive = checkAndTrack({ targetDir: tmp, scope: '过程文件' });
     assert.equal(scopedArchive.exitCode, 2);
     assert.equal(scopedArchive.result.verdict, 'partial_pass');
     assert.equal(scopedArchive.result.scanned_doc_count, 0);
 
-    // Percent-encoded and ../ archive links are caught as PROCESS_ARCHIVE_LINK
     writeFile(
       tmp,
       'sub/doc2.md',
@@ -370,7 +496,7 @@ test('T5: .scratch/.cache/.turbo/coverage ignored by default; archive pruning & 
         'See [rel](../过程文件/draft.md).',
       ].join('\n'),
     );
-    const badArchive = runCheck({ targetDir: tmp });
+    const badArchive = checkAndTrack({ targetDir: tmp });
     assert.equal(badArchive.exitCode, 1);
     const archErrs = badArchive.result.errors.filter((e) => e.code === 'PROCESS_ARCHIVE_LINK');
     assert.equal(archErrs.length, 2);
@@ -389,7 +515,7 @@ test('T6: --max-scan + 1 boundary & --max-display truncation decoupling', () => 
     writeFile(tmp, 'd2.md', '# 2\n');
     writeFile(tmp, 'd3.md', '# 3\n');
 
-    const exact = runCheck({ targetDir: tmp, maxScan: 3 });
+    const exact = checkAndTrack({ targetDir: tmp, maxScan: 3 });
     assert.equal(exact.exitCode, 0);
     assert.equal(exact.result.verdict, 'full_pass');
     assert.equal(exact.result.coverage, 'complete');
@@ -400,7 +526,7 @@ test('T6: --max-scan + 1 boundary & --max-display truncation decoupling', () => 
     assert.equal(inv.result.display_truncated, true);
 
     writeFile(tmp, 'd4.md', '# 4\n');
-    const overflow = runCheck({ targetDir: tmp, maxScan: 3 });
+    const overflow = checkAndTrack({ targetDir: tmp, maxScan: 3 });
     assert.equal(overflow.exitCode, 2);
     assert.equal(overflow.result.verdict, 'partial_pass');
     assert.equal(overflow.result.coverage, 'partial');
@@ -443,7 +569,6 @@ test('T7: fail-closed role classifier confirms real headers and blocks negated/n
     assert.equal(res.identity_status, 'unconfirmed');
   }
 
-  // Layer 2: handoff filename with spec title vs real live handoff
   const specHandoff = classifyDocument('交接规范.md', '# 交接规范\n- [ ] checklist\n');
   assert.equal(specHandoff.role, 'identity_unconfirmed');
   const realHandoff = classifyDocument('project-handoff.md', '# 项目交接\n## 待办\n- [ ] task 1\n');
@@ -456,23 +581,22 @@ test('T7: fail-closed role classifier confirms real headers and blocks negated/n
 test('T8: standalone multi-single vs map_tree baselines, HANDOFF_FORBIDDEN_BASELINE & reverse handoff', () => {
   const tmp = makeTmpDir();
   try {
-    // Multi-single docs coexist without requiring a trunk
     writeFile(tmp, 's1.md', '# S1\n<!-- doc-vibe-map\n角色：单篇\n-->\n上区\n---\n<a id="baseline"></a>\n');
     writeFile(tmp, 's2.md', '# S2\n<!-- doc-vibe-map\n角色：单篇\n-->\n上区\n---\n<a id="baseline"></a>\n');
-    const standalone = runCheck({ targetDir: tmp });
+    const standalone = checkAndTrack({ targetDir: tmp });
     assert.equal(standalone.exitCode, 0);
     assert.equal(standalone.result.baseline_summary.doc_topology, 'standalone_docs');
 
-    // Add branch + handoff with forbidden baseline + reverse link
     writeFile(tmp, 'branch.md', '# B\n<!-- doc-vibe-map\n角色：分枝\n-->\n上区\n---\n[h](./handoff.md)\n<a id="baseline"></a>\n');
     writeFile(tmp, 'handoff.md', '# H\n<!-- doc-vibe-map\n角色：Handoff\n-->\n<a id="baseline"></a>\n- [ ] todo\n');
-    const bad = runCheck({ targetDir: tmp });
+    const bad = checkAndTrack({ targetDir: tmp });
     assert.equal(bad.exitCode, 1);
     const codes = new Set(bad.result.errors.map((e) => e.code));
     assert.ok(codes.has('MISSING_TRUNK'));
     assert.ok(codes.has('MISPLACED_BASELINE'));
     assert.ok(codes.has('HANDOFF_FORBIDDEN_BASELINE'));
     assert.ok(codes.has('VIBE_MAP_REVERSE_HANDOFF'));
+    assert.ok(bad.result.warnings.some((w) => w.code === 'STANDALONE_BASELINE_IN_TREE'));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -525,7 +649,7 @@ test('T9: stale_copy_candidates, --retired active vs history sweep & MISSING_REF
     const inv = runInventory({ targetDir: tmp });
     assert.deepEqual(inv.result.stale_copy_candidates, ['API_副本.md', 'PLAN.md', 'notes_old.md']);
 
-    const chk = runCheck({ targetDir: tmp, retired: ['old_cmd_v1'] });
+    const chk = checkAndTrack({ targetDir: tmp, retired: ['old_cmd_v1'] });
     assert.equal(chk.exitCode, 1);
     const retiredErrs = chk.result.errors.filter((e) => e.code === 'RETIRED_TERM_RESIDUE');
     assert.equal(retiredErrs.length, 3);
@@ -595,7 +719,6 @@ test('T10: verify pre-write 5-condition gate, shared TODO gating, --after 3 view
       ].join('\n'),
     );
 
-    // Mutate cfg2 -> C2 (固定历史快照) still executable, C3 skipped by HAS_ANNOTATION -> T2 blocked!
     writeFile(tmp, 'cfg2.txt', 'flag=off\n');
     const pre = runVerify({ targetDir: tmp, proposal: propPath });
     assert.equal(pre.exitCode, 0);
@@ -603,11 +726,11 @@ test('T10: verify pre-write 5-condition gate, shared TODO gating, --after 3 view
     assert.equal(pre.result.skipped_items.length, 1);
     assert.equal(pre.result.skipped_items[0].id, 'C3');
     assert.ok(pre.result.skipped_items[0].reasons.includes('HAS_ANNOTATION'));
+    assert.ok(pre.result.skipped_items[0].reasons.includes('EVIDENCE_DRIFTED'));
     assert.deepEqual(pre.result.eligible_handoff_todos, ['T1']);
     assert.equal(pre.result.approved_section4_items.length, 1);
     assert.equal(pre.result.approved_rule_cards.length, 1);
 
-    // Perform write to a.md (shrinks by 1 line) and b.md, update handoff for T1
     writeFile(tmp, 'a.md', '# A\nnew concise line\n');
     writeFile(tmp, 'b.md', '# B\nnew b\n');
     writeFile(tmp, 'handoff.md', '# Handoff\n## 待办\n- [x] T1\n- [ ] T2\n');
@@ -629,7 +752,6 @@ test('T10: verify pre-write 5-condition gate, shared TODO gating, --after 3 view
     assert.equal(v3.T1, 'closed');
     assert.equal(v3.T2, 'blocked');
 
-    // Drift cfg1 after writing a.md -> a.md evidence_valid=false while b.md remains evidence_valid=true (per-file attribution!)
     writeFile(tmp, 'cfg1.txt', 'mode=C\n');
     const afterDrift = runVerify({
       targetDir: tmp,
@@ -638,6 +760,7 @@ test('T10: verify pre-write 5-condition gate, shared TODO gating, --after 3 view
       expect: [
         `a.md@${hA.sha256_12}->${pA.sha256_12}`,
         `b.md@${hB.sha256_12}->${pB.sha256_12}`,
+        `handoff.md@${hH.sha256_12}->${pH.sha256_12}`,
       ],
     });
     assert.equal(afterDrift.exitCode, 1);
@@ -645,30 +768,30 @@ test('T10: verify pre-write 5-condition gate, shared TODO gating, --after 3 view
     assert.equal(v2['a.md'].evidence_valid, false);
     assert.equal(v2['b.md'].evidence_valid, true);
 
-    // Direct --expect mode without proposal
     const direct = runVerify({ targetDir: tmp, expect: [`b.md@${pB.sha256_12}`], after: true });
     assert.equal(direct.exitCode, 0);
 
-    // Regression: --after + --proposal without --expect MUST fail (never false-green unwritten or ready_to_close)
     const afterNoExp = runVerify({ targetDir: tmp, proposal: propPath, after: true });
     assert.equal(afterNoExp.exitCode, 1);
     assert.equal(afterNoExp.result.verdict, 'failed');
     assert.ok(afterNoExp.result.views.view1_items.every((i) => i.status === 'skipped'));
     assert.ok(afterNoExp.result.views.view3_handoff_todos.every((t) => t.status === 'blocked'));
 
-    // Regression: --after under maxScan truncation MUST return partial_pass (exitCode 2), never exitCode 0
     writeFile(tmp, 'cfg1.txt', 'mode=B\n');
     const afterTrunc = runVerify({
       targetDir: tmp,
       proposal: propPath,
       after: true,
       maxScan: 1,
-      expect: [`a.md@${hA.sha256_12}->${pA.sha256_12}`, `b.md@${hB.sha256_12}->${pB.sha256_12}`],
+      expect: [
+        `a.md@${hA.sha256_12}->${pA.sha256_12}`,
+        `b.md@${hB.sha256_12}->${pB.sha256_12}`,
+        `handoff.md@${hH.sha256_12}->${pH.sha256_12}`,
+      ],
     });
     assert.equal(afterTrunc.exitCode, 2);
     assert.equal(afterTrunc.result.verdict, 'partial_pass');
 
-    // Regression: pre-write rejects S1/S2 path mismatch, missing S2 entry, missing target/evidence snapshots, multiline note; --after rejects half-written multi-target item
     const [nA, nB] = runSnapshot([docA, docB]).result.files;
     const edgeProp = writeFile(
       tmp,
@@ -723,7 +846,11 @@ test('T10: verify pre-write 5-condition gate, shared TODO gating, --after 3 view
 // T11: vault-tool.mjs Full Lifecycle (Init, Hard Redaction, Idempotency, Fault-Tolerance, Status, Close)
 // ============================================================================
 test('T11: vault-tool.mjs init, hard redaction, cross-session idempotency, malformed tolerance & atomic close', () => {
-  assert.equal(VAULT_TOOL_VERSION, '4.0.1');
+  assert.equal(VAULT_TOOL_VERSION, '5.0.0');
+  assert.ok(renderTemplate('card').includes('格式: "规则素材卡/1"'));
+  assert.ok(renderTemplate('evolution').includes('格式: "规则演进/1"'));
+  assert.throws(() => renderTemplate('unknown-kind'), /Unknown template kind/);
+
   const tmp = makeTmpDir('waa-neat-vault-test-');
   const cfgDir = path.join(tmp, 'cfg');
   const vaultDir = path.join(tmp, 'vault');
@@ -742,13 +869,11 @@ test('T11: vault-tool.mjs init, hard redaction, cross-session idempotency, malfo
       scope_and_unknowns: '仅限带 doc-vibe-map 契约头文档。',
     };
 
-    // Unbound fallback -> draft_not_persisted (状态：暂未入库)
     const unbound = runVaultCapture(sampleCard, { configDir: cfgDir });
     assert.equal(unbound.exitCode, 0);
     assert.equal(unbound.status, 'draft_not_persisted');
     assert.ok(unbound.markdown.includes('状态: "暂未入库"'));
 
-    // Hard redaction rejects local home paths (including Chinese-adjacent) & secret tokens/env assignments
     for (const [label, patch] of [
       ['mac_spaced', { trigger_fact: '路径 /Users/alice/secret/a.md 泄露' }],
       ['mac_zh_adj', { trigger_fact: '在/Users/alice/work/a.md里出错' }],
@@ -762,12 +887,10 @@ test('T11: vault-tool.mjs init, hard redaction, cross-session idempotency, malfo
       assert.equal(bad.error_code, 'REDACTION_VIOLATION', `Expected REDACTION_VIOLATION for ${label}`);
     }
 
-    // Protected path refused for init
     const refusedInit = runVaultInit(path.join(tmp, '.claude', 'vault'), { configDir: cfgDir });
     assert.equal(refusedInit.exitCode, 1);
     assert.equal(refusedInit.error_code, 'PROTECTED_PATH');
 
-    // Init + bind + pointer conflict protection
     const init1 = runVaultInit(vaultDir, { bind: true, configDir: cfgDir });
     assert.equal(init1.exitCode, 0);
     assert.equal(init1.status, 'initialized_and_bound');
@@ -776,10 +899,8 @@ test('T11: vault-tool.mjs init, hard redaction, cross-session idempotency, malfo
     assert.equal(conflict.status, 'pointer_conflict');
     assert.equal(resolveVaultConfig({ configDir: cfgDir }).vault_root, fs.realpathSync(vaultDir));
 
-    // Malformed manual sibling card does NOT lock valid captures
     writeFile(vaultDir, '01-待聚合素材/R-manual-broken.md', '# Hand edited note without frontmatter\n');
 
-    // Persist + cross-session whitespace-normalized exact_retry + duplicate_fact_candidate
     const cap1 = runVaultCapture(sampleCard, { configDir: cfgDir });
     assert.equal(cap1.exitCode, 0);
     assert.equal(cap1.status, 'persisted');
@@ -801,7 +922,6 @@ test('T11: vault-tool.mjs init, hard redaction, cross-session idempotency, malfo
     assert.equal(dupFact.status, 'duplicate_fact_candidate');
     assert.equal(dupFact.existing_card_id, cap1.card_id);
 
-    // Linked followup card shares root -> root_event_count stays 1
     const cap2 = runVaultCapture(
       {
         ...sampleCard,
@@ -821,7 +941,6 @@ test('T11: vault-tool.mjs init, hard redaction, cross-session idempotency, malfo
     assert.equal(st.groups_by_target_layer['doc-vibe-map'].distinct_known_projects, 2);
     assert.equal(st.malformed_cards.length, 1);
 
-    // Close deferred keeps cards in 01/; close adopted moves cards atomically to 02/
     const defClose = runVaultClose(
       {
         decision: 'deferred',
@@ -844,7 +963,7 @@ test('T11: vault-tool.mjs init, hard redaction, cross-session idempotency, malfo
         title: '升级 doc-tool 上半区硬检',
         card_ids: [cap1.card_id, cap2.card_id],
         target_rules: 'waa-neat-freak/scripts/doc-tool.mjs',
-        summary: '已在 v4.0.0 脚本层闭合',
+        summary: '已在 v5.0.0 脚本层闭合',
         diff_or_note: '跳过 YAML frontmatter 并拦截上区反引号',
         verification: 'T3 正反例通过',
         revisit_trigger: '出现合法文档误报时重审',
@@ -854,7 +973,6 @@ test('T11: vault-tool.mjs init, hard redaction, cross-session idempotency, malfo
     assert.equal(adoptClose.exitCode, 0);
     assert.equal(adoptClose.moved_cards.length, 2);
 
-    // Regression: close rejects nonexistent card_ids without writing orphan RE-* & rejects conflicting decision_key payload
     const missingClose = runVaultClose(
       {
         decision: 'adopted',
@@ -892,19 +1010,21 @@ test('T11: vault-tool.mjs init, hard redaction, cross-session idempotency, malfo
     assert.equal(stAfter.archived_count, 2);
     assert.equal(stAfter.evolution_count, 2);
 
-    // CLI template + version check via child process
     const cliTpl = runCli(VAULT_TOOL, ['template', 'card'], { WAA_NEAT_FREAK_CONFIG_DIR: cfgDir });
     assert.equal(cliTpl.status, 0);
     assert.ok(cliTpl.stdout.includes('格式: "规则素材卡/1"'));
+    const cliVer = runCli(VAULT_TOOL, ['--version']);
+    assert.equal(cliVer.status, 0);
+    assert.equal(cliVer.stdout.trim(), '5.0.0');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
 // ============================================================================
-// T12: Repository Self-Consistency Gate (13 Files, 0 /Users/, 25 Codes Parity, Upstream Index)
+// T12: Repository Self-Consistency Gate (15 Files, 0 /Users/, 29 Codes Doc Parity, Map-Tree Self-Check)
 // ============================================================================
-test('T12: waa-neat-freak repo has exact 13 files, 0 /Users/ leaks, 25/25 code parity & neat-freak upstream index', () => {
+test('T12: waa-neat-freak v5.0.0 repo has exact 15 files, 0 /Users/ leaks, 29-code doc parity & map_tree self-check', () => {
   const expectedFiles = [
     'LICENSE',
     'README.md',
@@ -917,6 +1037,8 @@ test('T12: waa-neat-freak repo has exact 13 files, 0 /Users/ leaks, 25/25 code p
     'references/proposal-and-gate.md',
     'references/rule-evolution.md',
     'scripts/doc-tool.mjs',
+    'scripts/lib/core-guard.mjs',
+    'scripts/lib/role-classifier.mjs',
     'scripts/vault-tool.mjs',
     'tests/neat-freak.test.mjs',
   ].sort();
@@ -934,7 +1056,6 @@ test('T12: waa-neat-freak repo has exact 13 files, 0 /Users/ leaks, 25/25 code p
   actualFiles.sort();
   assert.deepEqual(actualFiles, expectedFiles);
 
-  // Zero hardcoded local user paths across all 13 files (excluding this test's own synthetic string check)
   const localPathRe = /\/[U]sers\/[A-Za-z0-9._-]+\//;
   for (const rel of actualFiles) {
     if (rel === 'tests/neat-freak.test.mjs') continue;
@@ -942,39 +1063,52 @@ test('T12: waa-neat-freak repo has exact 13 files, 0 /Users/ leaks, 25/25 code p
     assert.equal(localPathRe.test(text), false, `Found local user path in ${rel}`);
   }
 
-  // SKILL.md manual three-lock & length discipline
   const skillMd = fs.readFileSync(path.join(REPO_ROOT, 'SKILL.md'), 'utf8');
-  assert.ok(skillMd.split(/\r?\n/).length <= 105);
+  assert.ok(skillMd.trimEnd().split(/\r?\n/).length <= 60, 'SKILL.md must stay <= 60 lines');
   assert.ok(skillMd.includes('disable-model-invocation: true'));
   assert.ok(skillMd.includes('MANUAL-ONLY.'));
   assert.ok(skillMd.includes('UPGRADE.md'));
+  assert.ok(skillMd.includes('version: "5.0.0"'));
 
-  // Upstream dependency index for neat-freak present in both UPGRADE.md and UPSTREAM-BASELINE.md
+  const openaiYaml = fs.readFileSync(path.join(REPO_ROOT, 'agents', 'openai.yaml'), 'utf8');
+  assert.ok(openaiYaml.includes('allow_implicit_invocation: false'));
+  const descMatch = openaiYaml.match(/short_description:\s*"([^"]+)"/);
+  assert.ok(descMatch, 'short_description missing in agents/openai.yaml');
+  assert.ok(
+    descMatch[1].length >= 25 && descMatch[1].length <= 64,
+    `short_description length must be 25-64, got ${descMatch[1].length}`,
+  );
+
   const upgradeMd = fs.readFileSync(path.join(REPO_ROOT, 'UPGRADE.md'), 'utf8');
   const baselineMd = fs.readFileSync(path.join(REPO_ROOT, 'UPSTREAM-BASELINE.md'), 'utf8');
   assert.ok(upgradeMd.includes('neat-freak') && upgradeMd.includes('KKKKhazix/khazix-skills'));
-  assert.ok(baselineMd.includes('e9a59f44cf255b2397392a37433be78f524171bd') && baselineMd.includes('~/.cc-switch/skills/neat-freak'));
+  assert.ok(
+    baselineMd.includes('e9a59f44cf255b2397392a37433be78f524171bd') &&
+      baselineMd.includes('~/.cc-switch/skills/neat-freak'),
+  );
 
-  // 25/25 diagnostic code parity between scripts/doc-tool.mjs and references/proposal-and-gate.md
-  const expectedCodes = [
-    'BROKEN_LINK', 'BROKEN_ANCHOR', 'MISSING_BASELINE', 'DUPLICATE_BASELINE', 'MISPLACED_BASELINE',
-    'MISSING_TRUNK', 'HANDOFF_FORBIDDEN_BASELINE', 'PROCESS_ARCHIVE_LINK', 'VIBE_MAP_REVERSE_HANDOFF',
-    'UNREADABLE_FILE', 'VIBE_MAP_MISSING_STOPLINE', 'VIBE_MAP_UPPER_LINK', 'VIBE_MAP_UPPER_TECH_LITERAL',
-    'RETIRED_TERM_RESIDUE', 'UNKNOWN_CONTRACT_ROLE', 'ENTRY_UNREADABLE', 'ENTRY_NOT_DIRECTORY',
-    'INVALID_SCOPE', 'PROTECTED_RULE_TARGET', 'ANCHOR_UNVERIFIED_PROTECTED_RULE',
-    'PROTECTED_RULE_UNSTATTABLE', 'LINK_TO_UNCONFIRMED_HANDOFF_CANDIDATE', 'VIBE_MAP_EXTRA_HTML_ANCHOR',
-    'STANDALONE_BASELINE_IN_TREE', 'MISSING_REFERENCED_PATH',
-  ];
-  const docToolSrc = fs.readFileSync(DOC_TOOL, 'utf8');
+  // Exact 29/29 diagnostic codes documented in references/proposal-and-gate.md table
   const gateMd = fs.readFileSync(path.join(REPO_ROOT, 'references', 'proposal-and-gate.md'), 'utf8');
-  for (const code of expectedCodes) {
-    assert.ok(docToolSrc.includes(`'${code}'`), `Missing code ${code} in doc-tool.mjs`);
-    assert.ok(gateMd.includes(`\`${code}\``), `Missing code ${code} in references/proposal-and-gate.md`);
-  }
+  const tableCodes = [...gateMd.matchAll(/^\|\s*`([A-Z0-9_]+)`\s*\|/gm)].map((m) => m[1]);
+  assert.deepEqual([...tableCodes].sort(), [...ALL_29_DIAGNOSTIC_CODES].sort());
 
-  // Self-check repo with doc-tool.mjs check -> full_pass (portable when installed under protected global roots like ~/.gemini)
+  // Self-check repo with doc-tool.mjs check + inventory (portable under protected global roots)
+  const verifyRepoTree = (dir) => {
+    const selfChk = checkAndTrack({ targetDir: dir });
+    assert.equal(selfChk.exitCode, 0, JSON.stringify({ errors: selfChk.result.errors, warnings: selfChk.result.warnings }));
+    assert.equal(selfChk.result.verdict, 'full_pass');
+    assert.equal(selfChk.result.baseline_summary.doc_topology, 'map_tree');
+    assert.equal(selfChk.result.errors.length, 0);
+    assert.equal(selfChk.result.warnings.length, 0);
+    const selfInv = runInventory({ targetDir: dir });
+    assert.equal(selfInv.exitCode, 0);
+    assert.equal(selfInv.result.tree_summary.trunk_count, 1);
+    assert.equal(selfInv.result.tree_summary.branch_count, 1);
+    assert.equal(selfInv.result.tree_summary.ledger_count, 1);
+  };
+
   if (isProtectedRulePath(REPO_ROOT)) {
-    const blockedSelf = runCheck({ targetDir: REPO_ROOT });
+    const blockedSelf = checkAndTrack({ targetDir: REPO_ROOT });
     assert.equal(blockedSelf.exitCode, 1);
     assert.equal(blockedSelf.result.verdict, 'blocked');
     assert.ok(blockedSelf.result.warnings.some((w) => w.code === 'PROTECTED_RULE_TARGET'));
@@ -985,19 +1119,1936 @@ test('T12: waa-neat-freak repo has exact 13 files, 0 /Users/ leaks, 25/25 code p
         fs.mkdirSync(path.dirname(dst), { recursive: true });
         fs.copyFileSync(path.join(REPO_ROOT, rel), dst);
       }
-      const selfChk = runCheck({ targetDir: tmpCopy });
-      assert.equal(selfChk.exitCode, 0);
-      assert.equal(selfChk.result.verdict, 'full_pass');
-      assert.equal(selfChk.result.errors.length, 0);
-      assert.equal(selfChk.result.warnings.length, 0);
+      verifyRepoTree(tmpCopy);
     } finally {
       fs.rmSync(tmpCopy, { recursive: true, force: true });
     }
   } else {
-    const selfChk = runCheck({ targetDir: REPO_ROOT });
-    assert.equal(selfChk.exitCode, 0);
-    assert.equal(selfChk.result.verdict, 'full_pass');
-    assert.equal(selfChk.result.errors.length, 0);
-    assert.equal(selfChk.result.warnings.length, 0);
+    verifyRepoTree(REPO_ROOT);
+  }
+});
+
+// ============================================================================
+// T13: Role Classifier Golden Corpus (194+ v3 Cases + doc-vibe-map §5.1 + Explicit role:/doc_role: + BOM)
+// ============================================================================
+test('T13: role classifier golden corpus (v3 194+ cases, doc-vibe-map §5.1, explicit role:, prototype keys & BOM)', () => {
+  // 1) v3 Test 1: 27 GPT R9 negated tails + 20 safe boundary cases
+  const gptR9NegatedTails = [
+    '研发及测试的交接看板',
+    '（研发及测试）的交接看板',
+    '研发（及测试）的交接看板',
+    '研发(及测试)的交接看板',
+    '研发【及测试】的交接看板',
+    '研发（与测试）的交接看板',
+    '研发（和运维）的交接看板',
+    '研发（或测试）的交接看板',
+    '研发（、测试）的交接看板',
+    '（研发（及测试））的交接看板',
+    '研发（及测试）的（交接看板）',
+    '研发（及测试）交接看板',
+    '研发（及（测试））的交接看板',
+    '（研发）（及测试）的交接看板',
+    '研发（及测试的）交接看板',
+    '研发（及测试交接看板）',
+    '研发及（测试）的交接看板',
+    '研发与（测试）的交接看板',
+    '研发、（测试）的交接看板',
+    '研发或（测试）的交接看板',
+    '研发和（测试）的交接看板',
+    '（研发）及测试的交接看板',
+    '（研发及）测试的交接看板',
+    '（研发）及（测试）的交接看板',
+    '（（研发）及测试）的交接看板',
+    '（研发及（测试））的交接看板',
+    '（（研发及）测试）的交接看板',
+  ];
+  for (const tail of gptR9NegatedTails) {
+    const res = classifyHeader(makeContractDoc(['角色：活交接', `职责与边界：仅保留历史，不再是${tail}`]));
+    assert.equal(res.role, 'identity_unconfirmed', `tail="${tail}" got ${res.role} (${res.reason})`);
+    assert.equal(res.identity_status, 'unconfirmed');
+    assert.ok(res.negated_roles_full.includes('live_handoff'));
+  }
+
+  const r9SafeCases = [
+    ['角色：活交接；并非（与活交接）', 'live_handoff'],
+    ['角色：活交接；并非（及测试）交接看板', 'live_handoff'],
+    ['角色：活交接；并非旧版与（活交接）', 'live_handoff'],
+    ['角色：活交接；并非（旧版）及活交接', 'live_handoff'],
+    ['角色：活交接；并非（旧版）与活交接', 'live_handoff'],
+    ['角色：活交接；并非（旧版）和活交接', 'live_handoff'],
+    ['角色：活交接；并非（旧版）、活交接', 'live_handoff'],
+    ['角色：活交接；并非（旧版）或活交接', 'live_handoff'],
+    ['角色：活交接；并非（旧版）及（活交接）', 'live_handoff'],
+    ['角色：活交接；不是（旧版）与（活交接）', 'live_handoff'],
+    ['角色：活交接；并非（旧版及）活交接', 'live_handoff'],
+    ['角色：活交接；并非（旧版与）（活交接）', 'live_handoff'],
+    ['角色：活交接；并非（旧版）仍为活交接', 'live_handoff'],
+    ['角色：活交接；并非（旧版）而是活交接', 'live_handoff'],
+    ['角色：分枝；并非（滚动交接看板）与分枝', 'branch'],
+    ['角色：分枝；并非研发（及测试）与分枝', 'branch'],
+    ['角色：活交接；并非（本项目的（旧版））与活交接', 'live_handoff'],
+    ['角色：活交接；并非（及测试交接看板）', 'live_handoff'],
+    ['角色：树干（统筹各分枝）', 'trunk'],
+    ['角色：活交接（按规范仅同步已证实结论）', 'live_handoff'],
+  ];
+  for (const [line, expected] of r9SafeCases) {
+    const res = classifyHeader(makeContractDoc([line]));
+    assert.equal(res.role, expected, `line="${line}" got ${res.role} (${res.reason})`);
+    assert.equal(res.identity_status, 'confirmed');
+  }
+
+  // 2) v3 Test 2: 43 double-line negated + 24 single-line unconfirmed
+  const doubleLineNegated = [
+    '不再是本项目的（滚动）交接看板',
+    '不再是本项目的(滚动)交接看板',
+    '不再是当前（滚动）交接看板',
+    '不再是当前(滚动)交接看板',
+    '不再是（本项目的）滚动交接看板',
+    '不再是本项目的（滚动交接看板）',
+    '不再是本项目的（专属）交接看板',
+    '不再是（本项目的专属交接看板）',
+    '不再是（即时）交接看板',
+    '不再是（即时交接看板）',
+    '不再是（研发与测试）交接看板',
+    '不再是（研发、测试）交接看板',
+    '不再是研发与测试交接看板',
+    '不再是研发、测试交接看板',
+    '不再是（本项目的）（滚动）交接看板',
+    '不再是（本项目的（滚动））交接看板',
+    '不再是本项目的（滚动）（交接看板）',
+    '不再是当前（滚动）的（交接看板，已归档）',
+    '不再是（滚动交接看板（已归档））',
+    '不再是（滚动交接看板（非现役））',
+    '不再是（本项目的（滚动）交接看板（已归档））',
+    '不再是（活交接，仅保留历史）',
+    '不再是（（滚动交接看板））',
+    '不再是（本项目的（滚动交接看板））',
+    '不再是当前（滚动交接看板，已归档）',
+    '不再是（本项目的（滚动）（交接看板））',
+    'not (existing) live handoff',
+    'not (shared) live handoff',
+    'not (the) (current) (live handoff)',
+    'no longer (a) (current) (live handoff)',
+    'not (the current project) live handoff',
+    'not (the current project live handoff)',
+    'non-(live handoff)',
+    'non-【live handoff】',
+    '非（滚动交接看板）',
+    '非(滚动交接看板)',
+    '非【滚动交接看板】',
+    '非「滚动交接看板」',
+    '非（本项目的活交接）',
+    '非（【滚动交接看板】）',
+    '非（本项目的（滚动）交接看板）',
+    '非（（滚动）交接看板）',
+    '非（滚动交接看板，已归档）',
+  ];
+  for (const clause of doubleLineNegated) {
+    const res = classifyHeader(makeContractDoc(['角色：活交接', `职责与边界：仅保留历史，${clause}`]));
+    assert.equal(res.role, 'identity_unconfirmed', `clause="${clause}" got ${res.role}`);
+  }
+
+  const singleLineUnconfirmed = [
+    ['角色：活交接（不再是本项目的（滚动）交接看板）'],
+    ['角色：活交接，不再是活交接'],
+    ['角色：不再是活交接，活交接'],
+    ['角色：非（滚动交接看板）'],
+    ['角色：Not a live handoff'],
+    ['角色：no longer a live handoff'],
+    ['角色：non_handoff'],
+    ['角色：non-live_handoff'],
+    ['角色：树干 · 分枝'],
+    ['角色：【树干】 · 【分枝】'],
+    ['角色：树干 | 分枝'],
+    ['角色：树干/分枝'],
+    ['角色：树干（分枝）'],
+    ['角色：树干分枝'],
+    ['角色：不含活交接'],
+    ['角色：交接看板维护规范'],
+    ['角色：【交接看板维护规范】'],
+    ['角色：交接看板说明书'],
+    ['角色：交接看板规范V2'],
+    ['角色：Handoff Protocol'],
+    ['角色：【Handoff】Protocol'],
+    ['角色：树干维护规范V2'],
+    ['职责与边界：沉淀跨项目复利方法论'],
+    ['角色：树干', '职责与边界：专题分枝'],
+  ];
+  for (const lines of singleLineUnconfirmed) {
+    const res = classifyHeader(makeContractDoc(lines));
+    assert.equal(res.role, 'identity_unconfirmed', `lines=${JSON.stringify(lines)} got ${res.role}`);
+  }
+
+  // 3) v3 Test 3: 61 anti-FP & legacy headers + waa-engineering README fixture
+  const positiveCases = [
+    ['角色：活交接；并非规范（活交接）', 'live_handoff'],
+    ['角色：活交接；并非【规范】（活交接）', 'live_handoff'],
+    ['角色：活交接；并非规范文档（活交接）', 'live_handoff'],
+    ['角色：活交接；并非（规范）（活交接）', 'live_handoff'],
+    ['角色：活交接；并非（规范）的（活交接）', 'live_handoff'],
+    ['角色：活交接；并非（交接看板维护规范）（活交接）', 'live_handoff'],
+    ['角色：活交接；非（交接看板维护规范）（活交接）', 'live_handoff'],
+    ['角色：活交接；不是（交接看板维护规范）', 'live_handoff'],
+    ['角色：活交接；不是【交接看板维护规范】的活交接', 'live_handoff'],
+    ['角色：活交接；不再是当前（滚动）交接看板维护规范', 'live_handoff'],
+    ['角色：活交接；不是旧版（仍为活交接）', 'live_handoff'],
+    ['角色：活交接；不是旧版（即活交接）', 'live_handoff'],
+    ['角色：活交接；不是（旧版）仍为活交接', 'live_handoff'],
+    ['角色：活交接；不是（旧版）而是活交接', 'live_handoff'],
+    ['角色：活交接；并非（旧版）且仍为活交接', 'live_handoff'],
+    ['角色：活交接；不是（旧版）（仍为活交接）', 'live_handoff'],
+    ['角色：活交接；不是旧版仍为活交接', 'live_handoff'],
+    ['角色：活交接；不是旧版而是活交接', 'live_handoff'],
+    ['角色：活交接；不含本项目的（滚动）交接看板', 'live_handoff'],
+    ['角色：活交接；不含其他项目【活交接】', 'live_handoff'],
+    ['角色：活交接；不含（滚动交接看板）', 'live_handoff'],
+    ['角色：活交接；禁止直接删除【活交接】', 'live_handoff'],
+    ['角色：活交接；除非（滚动交接看板）全部结案', 'live_handoff'],
+    ['角色：活交接（非规范模板）', 'live_handoff'],
+    ['角色：（活交接）', 'live_handoff'],
+    ['角色：（【活交接】）', 'live_handoff'],
+    ['角色：【活交接】', 'live_handoff'],
+    ['角色：ZHXT · 活交接', 'live_handoff'],
+    ['角色：ZHXT · 【活交接】', 'live_handoff'],
+    ['角色：活交接流程工作台', 'live_handoff'],
+    ['角色：Live Handoff Respect', 'live_handoff'],
+    ['角色：树根（Handoff）', 'live_handoff'],
+    ['角色：分枝；并非（滚动交接看板）与分枝', 'branch'],
+    ['角色：分枝；非（滚动交接看板）与分枝', 'branch'],
+    ['角色：分枝；并非（活交接）与分枝', 'branch'],
+    ['角色：分枝；并非旧版（活交接）与分枝', 'branch'],
+    ['角色：分枝；并非（旧版）的（活交接）与分枝', 'branch'],
+    ['角色：分枝；并非（本项目的）滚动（活交接）与分枝', 'branch'],
+    ['角色：非核心分枝', 'branch'],
+    ['角色：非核心【分枝】', 'branch'],
+    ['角色：非「核心」分枝', 'branch'],
+    ['角色：V2 · 专题分枝', 'branch'],
+    ['角色：非树干 · 专题分枝', 'branch'],
+    ['角色：非【树干】 · 【专题分枝】', 'branch'],
+    ['角色：非【滚动交接看板】 · 专题分枝', 'branch'],
+    ['角色：非树干 · （分枝）', 'branch'],
+    ['角色：专题分枝/非活交接', 'branch'],
+    ['角色：分枝 · 交接看板维护规范', 'branch'],
+    ['角色：分枝 · 【交接看板维护规范】', 'branch'],
+    ['角色：树干（统筹各分枝）', 'trunk'],
+    ['角色：树干；统筹各分枝与活交接', 'trunk'],
+    ['角色：【树干】；各功能域细则由【分枝】维护', 'trunk'],
+    ['角色：总览 · 树干', 'trunk'],
+    ['角色：单篇 · 交接流程手册', 'single'],
+    ['角色与主权：全树唯一树干（产品总图谱）；各功能域细则由对应分枝维护，历史归入独立演进台账', 'trunk'],
+    ['角色与主权：分枝专题；唯一维护升级维护边界；历史批次归口独立演进台账，全局基线归口交付总览', 'branch'],
+    ['角色与主权：演进台账（纯表格冷层）；唯一维护历次代码变更记录', 'ledger'],
+    ['角色与主权：树根（滚动交接工作台 Handoff）；维护当前未结案待办与全树导航', 'live_handoff'],
+    ['角色与主权：全树唯一树干；系统全景，历史归演进台账', 'trunk'],
+    ['角色与主权：专题分枝；登录鉴权；历史归演进台账', 'branch'],
+    ['角色与主权：树根（滚动交接工作台 Handoff）；未结案待办', 'live_handoff'],
+  ];
+  for (const [line, expected] of positiveCases) {
+    const res = classifyHeader(makeContractDoc([line]));
+    assert.equal(res.role, expected, `line="${line}" got ${res.role} (${res.reason})`);
+    assert.equal(res.identity_status, 'confirmed');
+  }
+
+  const waaReadmeFixture = [
+    '# waa-engineering',
+    '<!-- doc-vibecoding',
+    '职责与边界：本文件为 waa-engineering 公共仓库活文档树干，唯一维护全局基线与当前状态、目录布局、技能分工与演进红线；零代码使用者的积木式 Prompt 归属分枝 docs/使用教程.md。',
+    '维护自检：写前重读磁盘最新稿；全局基线仅在本文件 #baseline 单槽维护。',
+    '-->',
+    '正文。',
+  ].join('\n');
+  assert.equal(classifyHeader(waaReadmeFixture).role, 'trunk');
+
+  // 4) v3 Test 17: 10 single parenthesized conjunction cases + 7 negative controls
+  for (const c of ['及', '与', '和', '或', '、']) {
+    for (const [op, cl] of [['（', '）'], ['(', ')']]) {
+      const r = classifyHeader(makeContractDoc(['角色：活交接', `职责与边界：仅保留历史，不再是研发${op}${c}${cl}测试的交接看板`]));
+      assert.equal(r.role, 'identity_unconfirmed');
+      assert.ok(r.negated_roles_full.includes('live_handoff'));
+    }
+  }
+  for (const safeTail of [
+    '并非（或）活交接',
+    '并非(及)活交接',
+    '并非旧版（或）活交接',
+    '并非旧版（或）（活交接）',
+    '不是（旧版）而是活交接',
+    '并非旧版与（活交接）',
+    '并非（旧版）及活交接',
+  ]) {
+    assert.equal(classifyHeader(makeContractDoc(['角色：活交接', `职责与边界：${safeTail}`])).role, 'live_handoff');
+  }
+
+  // 5) v3 Test 7 + v5.0 L2/L3 & UTF-8 BOM edge cases
+  assert.equal(classifyDocument('交接规范.md', '# 交接规范\n- [ ] 检查清单\n').role, 'identity_unconfirmed');
+  assert.equal(classifyDocument('交接.md', '# 团队交接规范\n- [ ] 检查清单\n').role, 'identity_unconfirmed');
+  assert.equal(classifyDocument('handoff.md', '# Handoff\n- [ ] {{待填任务}}\n**Status**: TBD\n').role, 'identity_unconfirmed');
+  assert.equal(classifyDocument('交接.md', '# 交接\n暂无内容。\n').role, 'identity_unconfirmed');
+  assert.equal(classifyDocument('交接.md', '# Sprint Retrospective & Handoff\n- [ ] 更新部署流程\n').role, 'live_handoff');
+  assert.equal(classifyDocument('Order-Processing-Handoff.md', '# Order Processing Handoff\n## Next Steps\nShip v1.\n').role, 'live_handoff');
+  assert.equal(classifyDocument('handoff-process.md', '# Handoff Process\n- [ ] step 1\n').role, 'identity_unconfirmed');
+  assert.equal(classifyDocument('交接.md', '\uFEFF# 交接规范\n- [ ] 检查项\n').role, 'identity_unconfirmed');
+  assert.equal(classifyDocument('notes.md', '# 普通笔记\n- [ ] 随便写写\n').role, 'untagged_doc');
+
+  // 6) 12 realistic doc-vibe-map.md §5.1 headers (incl. em-dash, colons, fullwidth slash, blacklist ledger)
+  const vibeMapHeaders = [
+    ['角色与主权：树干（统筹各分枝）', 'trunk'],
+    ['角色与主权：演进台账；纯表格沉淀历史演进与废弃黑名单台账', 'ledger'],
+    ['角色与主权：树干 — 全仓唯一产品全景入口', 'trunk'],
+    ['角色与主权：树干：全树唯一基线与总览', 'trunk'],
+    ['角色与主权：专题分枝／非活交接', 'branch'],
+    ['角色与主权：树干／分枝', 'identity_unconfirmed'],
+    ['角色与主权：分枝（记忆与状态管理）；本域维护细则，全局基线归树干', 'branch'],
+    ['角色与主权：树根（滚动交接工作台 Handoff）；仅保留未结案待办', 'live_handoff'],
+    ['角色与主权：单篇／独立指南；不参与地图树', 'single'],
+    ['角色与主权：分枝 — 安全边界与门禁契约', 'branch'],
+    ['角色与主权：演进台账：历次发版与废弃项归档', 'ledger'],
+    ['角色与主权：树干；全树唯一入口，不含具体交接待办', 'trunk'],
+  ];
+  for (const [line, expected] of vibeMapHeaders) {
+    const res = classifyHeader(makeContractDoc([line]));
+    assert.equal(res.role, expected, `vibeMap header "${line}" got ${res.role} (${res.reason})`);
+  }
+
+  // 7) Explicit role: / doc_role: positive, conflict, self-negated, prototype keys
+  const explicitPos = [
+    ['role: trunk', 'trunk'],
+    ['doc_role: branch', 'branch'],
+    ['role: "ledger"', 'ledger'],
+    ["doc_role: 'single'", 'single'],
+    ['role: `live_handoff`', 'live_handoff'],
+    ['doc_role：handoff', 'live_handoff'],
+  ];
+  for (const [line, expected] of explicitPos) {
+    const res = classifyHeader(makeContractDoc([line]));
+    assert.equal(res.role, expected, `explicit "${line}" got ${res.role}`);
+    assert.equal(res.identity_status, 'confirmed');
+  }
+  for (const badLines of [
+    ['role: trunk', 'doc_role: branch'],
+    ['role: trunk', '职责与边界：专题分枝'],
+    ['role: live_handoff', '职责与边界：不再是活交接'],
+    ['role: toString'],
+    ['doc_role: constructor'],
+    ['role: __proto__'],
+  ]) {
+    const res = classifyHeader(makeContractDoc(badLines));
+    assert.equal(res.role, 'identity_unconfirmed', `explicit bad ${JSON.stringify(badLines)} got ${res.role}`);
+  }
+});
+
+// ============================================================================
+// T14: core-guard Zero-Read & Symlink Security Walls
+// ============================================================================
+test('T14: core-guard enforces SSH key variants, dangling symlinks, outside/ignored walk skips, vault symlinks, APFS case & sanitized JSON errors', () => {
+  const tmp = makeTmpDir('waa-nf-sec-');
+  try {
+    // 1) SSH key variants (id_rsa_prod, id_ed25519_work, id_rsa.bak)
+    const sshVariants = [
+      writeFile(tmp, 'keys/id_rsa_prod', 'SECRET_KEY_1\n'),
+      writeFile(tmp, 'keys/id_ed25519_work', 'SECRET_KEY_2\n'),
+      writeFile(tmp, 'keys/id_rsa.bak', 'SECRET_KEY_3\n'),
+    ];
+    const sshSnap = runSnapshot(sshVariants);
+    for (const f of sshSnap.result.files) {
+      assert.equal(f.protected_rule_refused, true, `${f.input} must be refused`);
+      assert.equal(f.readable, false);
+      assert.equal(f.sha256, null);
+    }
+
+    // 2) Dangling symlink dangling.md -> ./AGENTS.md refused by snapshot and verify @ABSENT
+    const proj = path.join(tmp, 'proj');
+    writeFile(proj, 'ok.md', '# OK\n');
+    const danglingLink = path.join(proj, 'dangling.md');
+    fs.symlinkSync('./AGENTS.md', danglingLink);
+
+    const dangSnap = runSnapshot([danglingLink]);
+    assert.equal(dangSnap.result.files[0].protected_rule_refused, true);
+    assert.equal(dangSnap.result.files[0].readable, false);
+
+    const dangVerify = runVerify({ targetDir: proj, expect: ['dangling.md@ABSENT'] });
+    assert.equal(dangVerify.exitCode, 1);
+    assert.equal(dangVerify.result.expect_checks[0].status, 'protected');
+    assert.equal(dangVerify.result.expect_checks[0].protected_rule_refused, true);
+
+    // 3) walk() skips outside-targetDir symlinks and aliased .git / node_modules symlinks
+    const outsideDir = path.join(tmp, 'outside');
+    writeFile(outsideDir, 'secret.md', '# Outside\n[bad](./nope.md)\n');
+    fs.symlinkSync(path.join(outsideDir, 'secret.md'), path.join(proj, 'escape.md'));
+    fs.symlinkSync(outsideDir, path.join(proj, 'escape-dir'));
+    writeFile(proj, '.git/COMMIT_MSG.md', '# Git Internal\n[bad](./nope.md)\n');
+    writeFile(proj, 'node_modules/pkg/README.md', '# Dep\n[bad](./nope.md)\n');
+    fs.symlinkSync(path.join(proj, '.git'), path.join(proj, 'git-alias'));
+    fs.symlinkSync(path.join(proj, 'node_modules'), path.join(proj, 'nm-alias'));
+
+    const inv = runInventory({ targetDir: proj });
+    assert.equal(inv.exitCode, 0);
+    assert.deepEqual(inv.result.docs.map((d) => d.path), ['ok.md']);
+    const chk = checkAndTrack({ targetDir: proj });
+    assert.equal(chk.exitCode, 0);
+    assert.equal(chk.result.scanned_doc_count, 1);
+
+    // 4) Vault symlinked 01-待聚合素材 -> .claude refused
+    const claudeDir = path.join(tmp, '.claude');
+    fs.mkdirSync(claudeDir, { recursive: true });
+    const badVault = path.join(tmp, 'symlink-vault');
+    fs.mkdirSync(badVault, { recursive: true });
+    fs.symlinkSync(claudeDir, path.join(badVault, '01-待聚合素材'));
+    const badVaultInit = runVaultInit(badVault, { configDir: path.join(tmp, 'cfg-a') });
+    assert.equal(badVaultInit.exitCode, 1);
+    assert.equal(badVaultInit.error_code, 'PROTECTED_PATH');
+    assert.equal(resolveVaultConfig({ vault: badVault }).state, 'invalid');
+
+    // 5) WAA_NEAT_FREAK_CONFIG_DIR=.claude refused
+    const safeVault = path.join(tmp, 'safe-vault');
+    const badCfgCli = runCli(
+      VAULT_TOOL,
+      ['init', safeVault, '--bind', '--json'],
+      { WAA_NEAT_FREAK_CONFIG_DIR: claudeDir },
+    );
+    assert.equal(badCfgCli.status, 1);
+    assert.equal(JSON.parse(badCfgCli.stdout).error_code, 'PROTECTED_PATH');
+
+    // 6) macOS APFS case-mismatched $CODEX_HOME (MyCodex vs mycodex) refused
+    const myCodex = path.join(tmp, 'MyCodex');
+    fs.mkdirSync(myCodex, { recursive: true });
+    const caseCli = runCli(
+      VAULT_TOOL,
+      ['init', path.join(tmp, 'mycodex'), '--json'],
+      { CODEX_HOME: myCodex },
+    );
+    assert.equal(caseCli.status, 1);
+    assert.equal(JSON.parse(caseCli.stdout).error_code, 'PROTECTED_PATH');
+
+    // 7) Whitespace CODEX_HOME="   " does NOT lock out cwd
+    const wsVault = path.join(tmp, 'ws-vault');
+    const wsCli = runCli(
+      VAULT_TOOL,
+      ['init', wsVault, '--json'],
+      { CODEX_HOME: '   ' },
+      { cwd: tmp },
+    );
+    assert.equal(wsCli.status, 0, wsCli.stdout + wsCli.stderr);
+    assert.equal(JSON.parse(wsCli.stdout).status, 'initialized');
+
+    // 8) --input .env zero-read PROTECTED_PATH & sanitized INPUT_INVALID (zero secret echo)
+    const envSecret = writeFile(tmp, '.env', 'SECRET_KEY=sk-topsecret-never-echo-999999\n');
+    const envInCli = runCli(VAULT_TOOL, ['capture', '--input', envSecret, '--json']);
+    assert.equal(envInCli.status, 1);
+    assert.equal(JSON.parse(envInCli.stdout).error_code, 'PROTECTED_PATH');
+    assert.equal((envInCli.stdout + envInCli.stderr).includes('never-echo-999999'), false);
+
+    const badJsonFile = writeFile(tmp, 'malformed.json', '{"token":"SECRET_PREFIX_DO_NOT_ECHO_777" BROKEN');
+    const badJsonCli = runCli(VAULT_TOOL, ['capture', '--input', badJsonFile, '--json']);
+    assert.equal(badJsonCli.status, 1);
+    assert.equal(JSON.parse(badJsonCli.stdout).error_code, 'INPUT_INVALID');
+    assert.equal((badJsonCli.stdout + badJsonCli.stderr).includes('SECRET_PREFIX_DO_NOT_ECHO_777'), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// T15: verify, freeze & sense Adversarial Matrix
+// ============================================================================
+test('T15: verify, freeze & sense enforce SHA validation, unauthorized writes, handoff drift, CHECK_FAILED, literal loss & 3-route sense', () => {
+  const tmp = makeTmpDir('waa-nf-v5-verify-');
+  try {
+    const docA = writeFile(
+      tmp,
+      'a.md',
+      '# A\n运行 `node scripts/doc-tool.mjs --after` 并检查 `scripts/old.mjs` 与 `KEEP_CONST_KEY`。\n',
+    );
+    const docB = writeFile(tmp, 'b.md', '# B\noriginal b\n');
+    const ev1 = writeFile(tmp, 'ev1.txt', 'v=1\n');
+    const handoff = writeFile(tmp, 'handoff.md', '# Handoff\n## 待办\n- [ ] T1\n- [ ] T2\n');
+
+    // 1) Empty / short SHA refusal -> INVALID_SPEC exit 1
+    for (const badSpec of ['a.md@->', 'a.md@:0:0', 'a.md@abc']) {
+      const res = runVerify({ targetDir: tmp, expect: [badSpec] });
+      assert.equal(res.exitCode, 1, `${badSpec} must fail`);
+      assert.equal(res.result.error_code, 'INVALID_SPEC', `${badSpec} must return INVALID_SPEC`);
+    }
+
+    // 2) sense: cold_audit -> post_task_distill -> resume_lock
+    const emptyProj = path.join(tmp, 'empty-sense');
+    writeFile(emptyProj, 'doc.md', '# Doc\nClean.\n');
+    const senseCold = runSense({ targetDir: emptyProj });
+    assert.equal(senseCold.exitCode, 0);
+    assert.equal(senseCold.result.recommended_mode, 'cold_audit');
+    assert.equal(senseCold.result.summary_lines.length, 3);
+
+    const sensePost = runSense({ targetDir: tmp });
+    assert.equal(sensePost.exitCode, 0);
+    assert.equal(sensePost.result.recommended_mode, 'post_task_distill');
+    assert.equal(sensePost.result.summary_lines.length, 3);
+
+    // 3) freeze: --dry-run, out-of-.scratch refusal, real lock + <=5-line hash-free decision card
+    const planData = {
+      project: 'demo',
+      handoff: 'handoff.md',
+      items: [
+        {
+          id: 'C1',
+          title: '更新 A 文档关键说明',
+          targets: ['a.md'],
+          evidences: ['ev1.txt'],
+          handoff_todos: ['T1'],
+        },
+        {
+          id: 'C2',
+          title: '更新 B 文档',
+          targets: ['b.md'],
+          evidences: ['ev1.txt'],
+          handoff_todos: ['T1', 'T2'],
+        },
+      ],
+    };
+
+    const dryFreeze = runFreeze({ targetDir: tmp, planData, dryRun: true });
+    assert.equal(dryFreeze.exitCode, 0);
+    assert.equal(dryFreeze.result.dry_run, true);
+    assert.equal(dryFreeze.result.lock_path, null);
+    assert.equal(fs.existsSync(dryFreeze.result.planned_lock_path), false);
+
+    const badOut = runFreeze({ targetDir: tmp, planData, out: path.join(tmp, 'outside-scratch.lock.json') });
+    assert.equal(badOut.exitCode, 1);
+    assert.equal(badOut.result.error_code, 'INVALID_OUT_PATH');
+
+    const realFreeze = runFreeze({ targetDir: tmp, planData });
+    assert.equal(realFreeze.exitCode, 0);
+    assert.ok(realFreeze.result.lock_path.includes(`${path.sep}.scratch${path.sep}P-demo-`));
+    assert.equal(fs.existsSync(realFreeze.result.lock_path), true);
+
+    const cardBlocks = realFreeze.result.decision_card_markdown.trim().split('\n\n').slice(1);
+    assert.equal(cardBlocks.length, 2);
+    for (const blk of cardBlocks) {
+      assert.ok(blk.split('\n').length <= 5, `Decision card block must be <= 5 lines:\n${blk}`);
+      assert.equal(/@[0-9a-f]{7,}/i.test(blk), false, `Decision card must be hash-free:\n${blk}`);
+    }
+
+    const senseResume = runSense({ targetDir: tmp });
+    assert.equal(senseResume.exitCode, 0);
+    assert.equal(senseResume.result.recommended_mode, 'resume_lock');
+    assert.equal(senseResume.result.in_flight_locks.length, 1);
+    assert.equal(senseResume.result.summary_lines.length, 3);
+
+    // 4) verify --lock --skip C2 pre-write + unauthorized --expect on skipped C2
+    const lockPath = realFreeze.result.lock_path;
+    const preLock = runVerify({ targetDir: tmp, lock: lockPath, skip: ['C2'] });
+    assert.equal(preLock.exitCode, 0);
+    assert.deepEqual(preLock.result.executable_items.map((x) => x.id), ['C1']);
+    assert.equal(preLock.result.skipped_items[0].id, 'C2');
+    assert.ok(preLock.result.skipped_items[0].reasons.includes('SKIPPED_BY_FLAG'));
+
+    const [hA, hB, hH] = runSnapshot([docA, docB, handoff]).result.files;
+
+    // Modify b.md (skipped C2) AND a.md (approved C1), pass b.md in --expect -> UNAUTHORIZED_TARGET_WRITE
+    writeFile(tmp, 'a.md', '# A\n运行 `node scripts/doc-tool.mjs --after` 并保留 `scripts/old.mjs` 与 `KEEP_CONST_KEY`。\n');
+    writeFile(tmp, 'b.md', '# B\nexternally drifted b\n');
+    const [pA, pB] = runSnapshot([docA, docB]).result.files;
+
+    const unauth = runVerify({
+      targetDir: tmp,
+      lock: lockPath,
+      skip: ['C2'],
+      after: true,
+      expect: [`a.md@${hA.sha256_12}->${pA.sha256_12}`, `b.md@${hB.sha256_12}->${pB.sha256_12}`],
+    });
+    assert.equal(unauth.exitCode, 1);
+    assert.equal(unauth.result.error_code, 'UNAUTHORIZED_TARGET_WRITE');
+    assert.equal(unauth.result.views.view2_files.find((f) => f.path === 'b.md').unauthorized_write, true);
+
+    // 5) Untouched skipped C2 with pre-existing drift (b.md stayed drifted!) does NOT block approved C1
+    const isolatedSkip = runVerify({
+      targetDir: tmp,
+      lock: lockPath,
+      skip: ['C2'],
+      after: true,
+      expect: [`a.md@${hA.sha256_12}->${pA.sha256_12}`],
+    });
+    assert.equal(isolatedSkip.exitCode, 0, JSON.stringify(isolatedSkip.result));
+    assert.equal(isolatedSkip.result.verdict, 'passed');
+    assert.equal(isolatedSkip.result.views.view2_files.find((f) => f.path === 'b.md').role, 'untouched_skipped');
+
+    // 6) UNAUTHORIZED_HANDOFF_WRITE when 0 eligible todos (T1 blocked by skipped C2) & handoffSnapshot drift
+    writeFile(tmp, 'handoff.md', '# Handoff\n## 待办\n- [x] T1\n- [ ] T2\n');
+    const [pH] = runSnapshot([handoff]).result.files;
+
+    const hDrift = runVerify({
+      targetDir: tmp,
+      lock: lockPath,
+      skip: ['C2'],
+      after: true,
+      expect: [`a.md@${hA.sha256_12}->${pA.sha256_12}`],
+    });
+    assert.equal(hDrift.exitCode, 1);
+    assert.equal(hDrift.result.error_code, 'HANDOFF_DRIFTED');
+
+    const unauthHandoff = runVerify({
+      targetDir: tmp,
+      lock: lockPath,
+      skip: ['C2'],
+      after: true,
+      expect: [`a.md@${hA.sha256_12}->${pA.sha256_12}`, `handoff.md@${hH.sha256_12}->${pH.sha256_12}`],
+    });
+    assert.equal(unauthHandoff.exitCode, 1);
+    assert.equal(unauthHandoff.result.error_code, 'UNAUTHORIZED_HANDOFF_WRITE');
+    assert.equal(unauthHandoff.result.views.view3_handoff_todos.find((t) => t.todo === 'T1').status, 'blocked');
+
+    // Restore handoff.md
+    writeFile(tmp, 'handoff.md', '# Handoff\n## 待办\n- [ ] T1\n- [ ] T2\n');
+
+    // Protected handoff snapshot refusal
+    const protProp = writeFile(
+      tmp,
+      '过程文件/prot-handoff.md',
+      [
+        '# 受保护 Handoff 提案',
+        '> **Handoff 快照**：`AGENTS.md@abcdef123456`',
+        '## 一、拟落盘结论与依据',
+        '- [x] **[C1]** 更新 A',
+        `  - 拟写目标：\`a.md@${pA.sha256_12}\``,
+        '  - 关键依据：口述依据',
+      ].join('\n'),
+    );
+    const protPre = runVerify({ targetDir: tmp, proposal: protProp });
+    assert.equal(protPre.exitCode, 1);
+    assert.equal(protPre.result.handoff_snapshot.status, 'protected');
+    const protAfter = runVerify({
+      targetDir: tmp,
+      proposal: protProp,
+      after: true,
+      expect: [`a.md@${pA.sha256_12}->${pA.sha256_12}`],
+    });
+    assert.equal(protAfter.exitCode, 1);
+    assert.equal(protAfter.result.error_code, 'PROTECTED_TARGET');
+
+    // 7) UNDECLARED_LITERAL_LOSS failing when active literal vanishes, passing via --retired or approved_removals
+    writeFile(tmp, 'a.md', '# A\n运行 `node scripts/doc-tool.mjs --after` 并保留 `KEEP_CONST_KEY`。\n');
+    const [pALost] = runSnapshot([docA]).result.files;
+    const lossFail = runVerify({
+      targetDir: tmp,
+      lock: lockPath,
+      skip: ['C2'],
+      after: true,
+      expect: [`a.md@${hA.sha256_12}->${pALost.sha256_12}`],
+    });
+    assert.equal(lossFail.exitCode, 1);
+    const c1Loss = lossFail.result.views.view1_items.find((i) => i.id === 'C1');
+    assert.equal(c1Loss.status, 'failed');
+    assert.ok(c1Loss.reasons.includes('UNDECLARED_LITERAL_LOSS'));
+    assert.ok(
+      lossFail.result.views.view2_files.find((f) => f.path === 'a.md').undeclared_literal_losses.includes('scripts/old.mjs'),
+    );
+
+    const lossRetiredOk = runVerify({
+      targetDir: tmp,
+      lock: lockPath,
+      skip: ['C2'],
+      after: true,
+      retired: ['scripts/old.mjs'],
+      expect: [`a.md@${hA.sha256_12}->${pALost.sha256_12}`],
+    });
+    assert.equal(lossRetiredOk.exitCode, 0);
+
+    // approved_removals in freeze plan also permits literal removal
+    writeFile(tmp, 'a.md', '# A\n运行 `node scripts/doc-tool.mjs --after` 并检查 `scripts/old.mjs` 与 `KEEP_CONST_KEY`。\n');
+    const [hA2] = runSnapshot([docA]).result.files;
+    const freezeApproved = runFreeze({
+      targetDir: tmp,
+      planData: {
+        project: 'approved-rem',
+        handoff: 'handoff.md',
+        items: [
+          {
+            id: 'C1',
+            title: '退役旧脚本',
+            targets: ['a.md'],
+            evidences: ['ev1.txt'],
+            handoff_todos: ['T1'],
+            approved_removals: ['scripts/old.mjs'],
+          },
+        ],
+      },
+    });
+    assert.equal(freezeApproved.exitCode, 0);
+    writeFile(tmp, 'a.md', '# A\n运行 `node scripts/doc-tool.mjs --after` 并保留 `KEEP_CONST_KEY`。\n');
+    const [pA2] = runSnapshot([docA]).result.files;
+    const approvedRemOk = runVerify({
+      targetDir: tmp,
+      lock: freezeApproved.result.lock_path,
+      after: true,
+      expect: [`a.md@${hA2.sha256_12}->${pA2.sha256_12}`],
+    });
+    assert.equal(approvedRemOk.exitCode, 0);
+
+    // 8) BROKEN_LINK propagating CHECK_FAILED into view1_items & blocking view3_handoff_todos
+    writeFile(tmp, 'a.md', '# A\n运行 `node scripts/doc-tool.mjs --after` 并保留 `KEEP_CONST_KEY`。[死链](./ghost-404.md)\n');
+    const [pABroken] = runSnapshot([docA]).result.files;
+    const chkFailAfter = runVerify({
+      targetDir: tmp,
+      lock: freezeApproved.result.lock_path,
+      after: true,
+      expect: [`a.md@${hA2.sha256_12}->${pABroken.sha256_12}`],
+    });
+    assert.equal(chkFailAfter.exitCode, 1);
+    assert.equal(chkFailAfter.result.verdict, 'failed');
+    const c1ChkFail = chkFailAfter.result.views.view1_items.find((i) => i.id === 'C1');
+    assert.equal(c1ChkFail.status, 'failed');
+    assert.ok(c1ChkFail.reasons.includes('CHECK_FAILED'));
+    assert.equal(chkFailAfter.result.views.view2_files.find((f) => f.path === 'a.md').check_ok, false);
+    assert.equal(chkFailAfter.result.views.view3_handoff_todos.find((t) => t.todo === 'T1').status, 'blocked');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// T16: Markdown, BOM, --scope, v5.0 Anti-Lie Checks & 29/29 Runtime Diagnostic Code Proof
+// ============================================================================
+test('T16: Markdown/BOM/--scope/v5.0 anti-lie checks & runtime proof all 29 diagnostic codes are emitted', () => {
+  const tmp = makeTmpDir('waa-nf-md-v5-');
+  try {
+    // 1) GFM footnote, link titles, parens path, badge links, HTML comments, line-initial inline triple backticks, BOM
+    const mdDir = path.join(tmp, 'md-ok');
+    writeFile(mdDir, 'target.md', '# Target\nBody.\n');
+    writeFile(mdDir, 'foo(1).md', '# Paren\nBody.\n');
+    writeFile(mdDir, 'ok.md', '# OK\nBody.\n');
+    writeFile(
+      mdDir,
+      'index.md',
+      [
+        '\uFEFF# 首页标题',
+        '见 [页内](#首页标题)、[单引号](./target.md \'Single Title\')、[括号标题](./target.md (Paren Title))、[括号路径](./foo(1).md) 与 [![badge](img.png)](./ok.md)。',
+        '<!-- <a id="baseline"></a> [ignored](./does-not-exist.md) -->',
+        '```inline``` 同行反引号不应吞噬后续行。',
+        '正文脚注[^1]。',
+        '',
+        '[^1]: ./not-a-relative-file.md',
+      ].join('\n'),
+    );
+    const mdOk = checkAndTrack({ targetDir: mdDir });
+    assert.equal(mdOk.exitCode, 0, JSON.stringify(mdOk.result.errors));
+    assert.equal(mdOk.result.errors.length, 0);
+
+    // Broken badge link + link after line-initial ```inline``` MUST be caught
+    writeFile(
+      mdDir,
+      'broken.md',
+      [
+        '# Broken',
+        '```inline``` still active line.',
+        '[![b](i.png)](./missing-badge.md)',
+        '[after-inline](./missing-after.md)',
+      ].join('\n'),
+    );
+    const mdBad = checkAndTrack({ targetDir: mdDir });
+    assert.equal(mdBad.exitCode, 1);
+    const brokenMsgs = mdBad.result.errors.filter((e) => e.code === 'BROKEN_LINK').map((e) => e.message);
+    assert.ok(brokenMsgs.some((m) => m.includes('missing-badge.md')));
+    assert.ok(brokenMsgs.some((m) => m.includes('missing-after.md')));
+
+    // BOM parseProposal works
+    const [okSnap] = runSnapshot([path.join(mdDir, 'ok.md')]).result.files;
+    const bomProp = writeFile(
+      mdDir,
+      '过程文件/bom-prop.md',
+      [
+        '\uFEFF# 活文档对齐提案',
+        '## 一、拟落盘结论与依据',
+        '- [x] **[C1]** BOM 提案解析',
+        `  - 拟写目标：\`ok.md@${okSnap.sha256_12}\``,
+        '  - 关键依据：口述依据',
+        '## 二、目标文档改动清单',
+        '- [x] `ok.md`：更新 (来自 [C1])',
+      ].join('\n'),
+    );
+    const bomVer = runVerify({ targetDir: mdDir, proposal: bomProp });
+    assert.equal(bomVer.exitCode, 0);
+    assert.deepEqual(bomVer.result.executable_items.map((x) => x.id), ['C1']);
+
+    // 2) Upper-zone non-FPs & pre-header leak catch
+    const upperDir = path.join(tmp, 'upper');
+    writeFile(
+      upperDir,
+      'trunk.md',
+      [
+        '# 总览',
+        '<!-- doc-vibe-map',
+        '角色：树干',
+        '-->',
+        '支持 React/Next.js 框架，状态 [待确认][产品]，联系 ops@abcdef1.example.com，配图 ![img](assets/a.png)。',
+        '---',
+        '<a id="baseline"></a>',
+      ].join('\n'),
+    );
+    const upperClean = checkAndTrack({ targetDir: upperDir });
+    assert.equal(upperClean.exitCode, 0, JSON.stringify(upperClean.result.errors));
+
+    writeFile(
+      upperDir,
+      'branch.md',
+      [
+        '# 分枝',
+        '契约头前泄露 `package.json` 必须拦截。',
+        '<!-- doc-vibe-map',
+        '角色：分枝',
+        '-->',
+        '上区正文。',
+        '---',
+        '下区正文。',
+      ].join('\n'),
+    );
+    const preHdrLeak = checkAndTrack({ targetDir: upperDir });
+    assert.equal(preHdrLeak.exitCode, 1);
+    assert.ok(preHdrLeak.result.errors.some((e) => e.file === 'branch.md' && e.code === 'VIBE_MAP_UPPER_TECH_LITERAL'));
+
+    // 3) --scope sub ancestor trunk probe returns partial_pass (exit 2) without false MISSING_TRUNK/MISSING_BASELINE
+    const scopeDir = path.join(tmp, 'scoped-tree');
+    writeFile(scopeDir, 'trunk.md', '# 树干\n<!-- doc-vibe-map\n角色：树干\n-->\n上区。\n---\n<a id="baseline"></a>\n');
+    writeFile(scopeDir, 'sub/branch.md', '# 分枝\n<!-- doc-vibe-map\n角色：分枝\n-->\n上区。\n---\n下区。\n');
+    const scoped = checkAndTrack({ targetDir: scopeDir, scope: 'sub' });
+    assert.equal(scoped.exitCode, 2);
+    assert.equal(scoped.result.verdict, 'partial_pass');
+    assert.equal(scoped.result.errors.length, 0);
+
+    // 4) DUPLICATE_TRUNK + MISSING_BASELINE + DUPLICATE_BASELINE + VIBE_MAP_EXTRA_HTML_ANCHOR
+    const dupTrunkDir = path.join(tmp, 'dup-trunk');
+    writeFile(dupTrunkDir, 't1.md', '# T1\n<!-- doc-vibe-map\n角色：树干\n-->\n上区。\n---\n<a id="extra"></a>\n');
+    writeFile(dupTrunkDir, 't2.md', '# T2\n<!-- doc-vibe-map\n角色：树干\n-->\n上区。\n---\n下区。\n');
+    const dupTrunkChk = checkAndTrack({ targetDir: dupTrunkDir });
+    assert.equal(dupTrunkChk.exitCode, 1);
+    assert.ok(dupTrunkChk.result.errors.some((e) => e.code === 'DUPLICATE_TRUNK'));
+    assert.ok(dupTrunkChk.result.errors.some((e) => e.code === 'MISSING_BASELINE'));
+    assert.ok(dupTrunkChk.result.warnings.some((w) => w.code === 'VIBE_MAP_EXTRA_HTML_ANCHOR'));
+
+    const dupBaseDir = path.join(tmp, 'dup-base');
+    writeFile(dupBaseDir, 's.md', '# S\n<!-- doc-vibe-map\n角色：单篇\n-->\n上区。\n---\n<a id="baseline"></a>\n<a id="baseline"></a>\n');
+    const dupBaseChk = checkAndTrack({ targetDir: dupBaseDir });
+    assert.ok(dupBaseChk.result.errors.some((e) => e.code === 'DUPLICATE_BASELINE'));
+
+    // 5) --retired ASCII word boundary, ## 历史订单查询接口 NOT skipped, MISSING_REFERENCED_PATH skips ledger/history,
+    //    UNDATED_TEMPORAL_ASSERTION, STALE_PACKAGE_SCRIPT, STALE_CLI_FLAG
+    const truthDir = path.join(tmp, 'truth');
+    writeFile(truthDir, 'package.json', JSON.stringify({ scripts: { build: 'echo ok' } }));
+    writeFile(truthDir, 'scripts/app.mjs', 'const opts = ["--real-flag"];\n');
+    writeFile(truthDir, 'scripts/lib/helper.mjs', 'const shared = ["--lib-flag"];\n');
+    writeFile(
+      truthDir,
+      'trunk.md',
+      '# 树干\n<!-- doc-vibe-map\n角色：树干\n-->\n上区。\n---\n<a id="baseline"></a>\n',
+    );
+    writeFile(
+      truthDir,
+      'ledger.md',
+      '# 台账\n<!-- doc-vibe-map\n角色：演进台账\n-->\n旧脚本 `scripts/deleted.mjs` 与目前阶段归档。\n',
+    );
+    writeFile(
+      truthDir,
+      'doc.md',
+      [
+        '# 现役文档',
+        '支持 v10 不应误报，但遗留 v1 应报错。',
+        '## 历史订单查询接口',
+        '接口仍在调用 v1 必须被扫出。',
+        '## 变更记录',
+        '历史上曾用 `scripts/deleted.mjs` 与 v1。',
+        '## 现状说明',
+        '目前仅支持本地运行。',
+        '',
+        '禁用「目前」等模糊时间词。',
+        '',
+        '截至 2026-12-23，目前全量通过。',
+        '',
+        '执行 `npm run build`、`npm run ghost` 与 `node scripts/app.mjs --real-flag --lib-flag --phantom-flag`。',
+      ].join('\n'),
+    );
+    const truthChk = checkAndTrack({ targetDir: truthDir, retired: ['v1'] });
+    const retErrs = truthChk.result.errors.filter((e) => e.code === 'RETIRED_TERM_RESIDUE');
+    assert.deepEqual(retErrs.map((e) => e.line), [2, 4], 'v10 and history skipped; line 2 & 历史订单查询接口 caught');
+    assert.equal(truthChk.result.warnings.filter((w) => w.code === 'MISSING_REFERENCED_PATH').length, 0);
+
+    const tempWarns = truthChk.result.warnings.filter((w) => w.code === 'UNDATED_TEMPORAL_ASSERTION');
+    assert.deepEqual(tempWarns.map((w) => w.line), [8], 'only unquoted undated line 8 should trigger');
+
+    const pkgWarns = truthChk.result.warnings.filter((w) => w.code === 'STALE_PACKAGE_SCRIPT');
+    assert.equal(pkgWarns.length, 1);
+    assert.ok(pkgWarns[0].message.includes('ghost'));
+
+    const flagWarns = truthChk.result.warnings.filter((w) => w.code === 'STALE_CLI_FLAG');
+    assert.equal(flagWarns.length, 1);
+    assert.ok(flagWarns[0].message.includes('--phantom-flag'));
+
+    // 6) Trigger remaining Blocked / Advisory / Error diagnostic codes at runtime
+    const unconfDir = path.join(tmp, 'unconf');
+    writeFile(unconfDir, '交接规范.md', '# 交接规范\n说明。\n');
+    writeFile(unconfDir, 'trunk.md', '# 树干\n<!-- doc-vibe-map\n角色：树干\n-->\n上区。\n---\n<a id="baseline"></a>\n[spec](./交接规范.md)\n');
+    const unconfChk = checkAndTrack({ targetDir: unconfDir });
+    assert.equal(unconfChk.exitCode, 1);
+    assert.equal(unconfChk.result.verdict, 'blocked');
+    assert.ok(unconfChk.result.warnings.some((w) => w.code === 'UNKNOWN_CONTRACT_ROLE'));
+    assert.ok(unconfChk.result.warnings.some((w) => w.code === 'LINK_TO_UNCONFIRMED_HANDOFF_CANDIDATE'));
+
+    const missingEntry = checkAndTrack({ targetDir: path.join(tmp, 'no-such-dir') });
+    assert.equal(missingEntry.result.warnings[0].code, 'ENTRY_UNREADABLE');
+
+    const fileEntry = checkAndTrack({ targetDir: path.join(mdDir, 'ok.md') });
+    assert.equal(fileEntry.result.warnings[0].code, 'ENTRY_NOT_DIRECTORY');
+
+    const badScope = checkAndTrack({ targetDir: mdDir, scope: '../escape' });
+    assert.equal(badScope.result.warnings[0].code, 'INVALID_SCOPE');
+
+    if (CAN_ENFORCE_CHMOD) {
+      const lockDir = path.join(tmp, 'unreadable-doc');
+      const lockFile = writeFile(lockDir, 'secret.md', '# Locked\n');
+      withChmod(lockFile, 0o000, () => {
+        const unreadChk = checkAndTrack({ targetDir: lockDir });
+        assert.ok(unreadChk.result.errors.some((e) => e.code === 'UNREADABLE_FILE'));
+      });
+    }
+
+    // 7) Runtime proof: ALL 29 diagnostic codes genuinely emitted by runCheck
+    const requiredRuntime = CAN_ENFORCE_CHMOD
+      ? ALL_29_DIAGNOSTIC_CODES
+      : ALL_29_DIAGNOSTIC_CODES.filter((c) => !CHMOD_ONLY_CODES.has(c));
+    const missingRuntime = requiredRuntime.filter((c) => !observedCheckCodes.has(c));
+    assert.deepEqual(missingRuntime, [], `Diagnostic codes never emitted at runtime: ${missingRuntime.join(', ')}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// T17: v3.0.0 Legacy Vault & Proposal Compatibility
+// ============================================================================
+test('T17: v3.0.0 legacy vault (followup_archived, 项目归属更正, 本技能自身, 64-hex hash, 3-part decision_key, --include-card) & v3 proposal compatibility', () => {
+  const tmp = makeTmpDir('waa-nf-v3-compat-');
+  const vault = path.join(tmp, 'vault');
+  try {
+    assert.equal(runVaultInit(vault).exitCode, 0);
+
+    // 1) Legacy 64-hex card with 本技能自身 + 项目归属更正 "proj-old → proj-new"
+    const legacyFact = '旧版触发事实文本。';
+    const legacyFactHex64 = crypto.createHash('sha256').update(legacyFact.toLowerCase(), 'utf8').digest('hex');
+    const legacyBaseTuple = [
+      '本技能自身',
+      '复发需转脚本或测试',
+      '无',
+      '旧版规则卡片',
+      legacyFact,
+      '缺口',
+      '草案',
+      '样例',
+      '边界',
+    ];
+    const legacyContentHex64 = crypto.createHash('sha256').update(JSON.stringify(legacyBaseTuple), 'utf8').digest('hex');
+
+    // 1) Authentic v3.0.0 immutable root card R1 (proj-old) + separate correction followup R2 (proj-old -> proj-new)
+    writeFile(
+      vault,
+      '01-待聚合素材/R-20261217-111111-legacy.md',
+      [
+        '---',
+        '格式: "规则素材卡/1"',
+        '编号: "R-20261217-111111"',
+        '状态: "待聚合"',
+        '提交幂等键: "prop:v3-20261217-01#R1"',
+        `完整性指纹: "sha256:${legacyContentHex64}"`,
+        `现场事实指纹: "sha256:${legacyFactHex64}"`,
+        '关联原事件编号: "无"',
+        '来源引用: "manual"',
+        '记录日期: "2026-12-17"',
+        '来源项目标识: "proj-old"',
+        '项目归属更正: "无"',
+        '目标对象: "本技能自身"',
+        '类型: "缺乏可执行标准"',
+        '---',
+        '# 旧版规则卡片',
+        '',
+        `- **现场触发事实**：${legacyFact}`,
+        '- **当前规则缺口或冲突**：缺口',
+        '- **最小改动草案**：草案',
+        '- **可证伪检验样例**：样例',
+        '- **复用边界与未知**：边界',
+      ].join('\n'),
+    );
+    writeFile(
+      vault,
+      '01-待聚合素材/R-20261218-222222-correction.md',
+      [
+        '---',
+        '格式: "规则素材卡/1"',
+        '编号: "R-20261218-222222"',
+        '状态: "待聚合"',
+        '提交幂等键: "prop:v3-20261218-02#R1"',
+        `完整性指纹: "sha256:${'b'.repeat(64)}"`,
+        `现场事实指纹: "sha256:${'c'.repeat(64)}"`,
+        '关联原事件编号: "R-20261217-111111"',
+        '来源引用: "manual"',
+        '记录日期: "2026-12-18"',
+        '来源项目标识: "proj-new"',
+        '项目归属更正: "proj-old → proj-new"',
+        '目标对象: "本技能自身"',
+        '类型: "缺乏可执行标准"',
+        '---',
+        '# 归属更正补充卡',
+        '',
+        '- **现场触发事实**：同一事件归属更正说明。',
+        '- **当前规则缺口或冲突**：缺口',
+        '- **最小改动草案**：草案',
+        '- **可证伪检验样例**：样例',
+        '- **复用边界与未知**：边界',
+      ].join('\n'),
+    );
+
+    // 2) 64-hex exact_retry & duplicate_fact_candidate against R1
+    const retry64 = runVaultCapture(
+      {
+        idempotency_key: 'prop:v3-20261217-01#R1',
+        title: '旧版规则卡片',
+        target_layer: '本技能自身',
+        category: '复发需转脚本或测试',
+        project: 'proj-old',
+        trigger_fact: legacyFact,
+        rule_gap: '缺口',
+        minimal_draft: '草案',
+        falsifiable_case: '样例',
+        scope_and_unknowns: '边界',
+      },
+      { vault },
+    );
+    assert.equal(retry64.exitCode, 0);
+    assert.equal(retry64.status, 'exact_retry');
+    assert.equal(retry64.card_id, 'R-20261217-111111');
+
+    const dup64 = runVaultCapture(
+      {
+        idempotency_key: 'prop:v3-20261217-99#R1',
+        title: '同事实新键',
+        target_layer: 'waa-neat-freak',
+        category: '复发需转脚本或测试',
+        project: 'proj-new',
+        trigger_fact: legacyFact,
+        rule_gap: '缺口',
+        minimal_draft: '草案',
+        falsifiable_case: '样例',
+        scope_and_unknowns: '边界',
+      },
+      { vault },
+    );
+    assert.equal(dup64.exitCode, 2);
+    assert.equal(dup64.status, 'duplicate_fact_candidate');
+
+    // 3) Authentic v3.0.0 dateless 3-part decision_key (<decision>|<64hex>|<ref>) -> interrupted_moves + recovery without CARD_ALREADY_CLOSED
+    const v3DecisionHash = crypto.createHash('sha256').update('R-20261217-111111').digest('hex');
+    writeFile(
+      vault,
+      '03-规则演进记录/RE-20261217-aaaaaa.md',
+      [
+        '---',
+        '格式: "规则演进/1"',
+        '编号: "RE-20261217-aaaaaa"',
+        `决策幂等键: "followup_archived|${v3DecisionHash}|none"`,
+        '处置结果: "随案后补归档"',
+        '处置结果代码: "followup_archived"',
+        '归结卡片:',
+        '  - "R-20261217-111111"',
+        '记录日期: "2026-12-17"',
+        '目标规则范围: "waa-neat-freak"',
+        '---',
+        '# 随案后补归档旧卡',
+        '',
+        '## 决策摘要与理由',
+        '- 旧版补档',
+      ].join('\n'),
+    );
+
+    const stDefault = runVaultStatus({ vault });
+    assert.equal(stDefault.exitCode, 0);
+    assert.equal(stDefault.groups_by_target_layer['waa-neat-freak'].root_event_count, 1);
+    assert.equal(stDefault.groups_by_target_layer['waa-neat-freak'].distinct_known_projects, 1);
+    assert.deepEqual(stDefault.groups_by_target_layer['waa-neat-freak'].known_projects, ['proj-new']);
+    assert.equal(stDefault.triage_summary.cross_project_promotions.length, 0);
+    assert.equal(stDefault.triage_summary.single_project_deferrals.length, 1);
+    assert.equal(stDefault.interrupted_moves.length, 1);
+    assert.equal(stDefault.interrupted_moves[0].decision, 'followup_archived');
+    assert.equal(stDefault.groups_by_target_layer['waa-neat-freak'].cards[0].trigger_fact, undefined);
+
+    // status --include-card (programmatic + CLI)
+    const stInc = runVaultStatus({ vault, includeCard: true });
+    const c1Inc = stInc.groups_by_target_layer['waa-neat-freak'].cards.find((c) => c.card_id === 'R-20261217-111111');
+    assert.equal(c1Inc.trigger_fact, legacyFact);
+    assert.equal(c1Inc.rule_gap, '缺口');
+
+    const cliInc = runCli(VAULT_TOOL, ['status', '--vault', vault, '--include-card', '--json']);
+    assert.equal(cliInc.status, 0);
+    const cliIncJson = JSON.parse(cliInc.stdout);
+    assert.equal(
+      cliIncJson.groups_by_target_layer['waa-neat-freak'].cards.find((c) => c.card_id === 'R-20261217-111111').minimal_draft,
+      '草案',
+    );
+
+    // 3-part decision_key reuse completes interrupted move
+    const closeReuse = runVaultClose(
+      {
+        decision: 'followup_archived',
+        title: '随案后补归档旧卡',
+        card_ids: ['R-20261217-111111'],
+        target_rules: 'waa-neat-freak',
+        summary: '旧版补档',
+        diff_or_note: '补完归档',
+        verification: '不适用',
+        revisit_trigger: '无',
+      },
+      { vault },
+    );
+    assert.equal(closeReuse.exitCode, 0);
+    assert.equal(closeReuse.status, 'reused_and_closed');
+    assert.equal(closeReuse.reused_existing, true);
+    assert.equal(closeReuse.moved_cards.length, 1);
+
+    // 4) v3 proposal parsing: Handoff 快照（`handoff_snapshot`）, 拟写目标（`target_snapshots`）, 关键依据（`evidence_snapshots`）& ### 1. `docs/a.md`
+    const pDir = path.join(tmp, 'v3-prop-ws');
+    const aPath = writeFile(pDir, 'docs/a.md', '# Doc A\nold\n');
+    const hPath = writeFile(pDir, 'handoff.md', '# Handoff\n## 待办\n- [ ] T1\n');
+    const [sA, sH] = runSnapshot([aPath, hPath]).result.files;
+    const v3Prop = writeFile(
+      pDir,
+      '过程文件/v3-proposal.md',
+      [
+        '# 活文档对齐提案（P-v3-20261217-01）',
+        `> **Handoff 快照（\`handoff_snapshot\`）**：\`handoff.md@${sH.sha256_12}\``,
+        '',
+        '## 一、拟落盘结论与依据',
+        '- [x] **[C1]** v3 提案兼容验证',
+        `  - 拟写目标（\`target_snapshots\`）：\`docs/a.md@${sA.sha256_12}\``,
+        '  - 关键依据（`evidence_snapshots`）：口述依据',
+        '  - 关联 Handoff 待办：T1',
+        '',
+        '## 二、目标文档改动清单',
+        '### 1. `docs/a.md`',
+        '- [x] 同步新结论 (来自 [C1])',
+      ].join('\n'),
+    );
+    const v3Ver = runVerify({ targetDir: pDir, proposal: v3Prop });
+    assert.equal(v3Ver.exitCode, 0, JSON.stringify(v3Ver.result));
+    assert.deepEqual(v3Ver.result.executable_items.map((x) => x.id), ['C1']);
+    assert.ok(v3Ver.result.handoff_snapshot, 'v3 Handoff 快照（`handoff_snapshot`） must be parsed');
+    assert.equal(v3Ver.result.handoff_snapshot.status, 'match');
+    assert.deepEqual(v3Ver.result.eligible_handoff_todos, ['T1']);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// T18: vault-tool Redaction (27+ Variants), Crash-Resilience, Atomicity, Triage & Read-Only --audit-rules
+// ============================================================================
+test('T18: vault-tool 30 redaction leaks + 2 non-FPs, prototype/date/surrogate/dup resilience, close atomicity, triage & read-only --audit-rules', () => {
+  // 1) 30 redaction leak variants blocked + 2 non-FPs allowed
+  const leakVariants = [
+    ['/Users/alice/work/a.md', 'local_home_path'],
+    ['/System/Volumes/Data/Users/alice/a.md', 'local_home_path'],
+    ['/mnt/c/Users/alice/a.md', 'local_home_path'],
+    ['/home/bob/project/a.md', 'local_home_path'],
+    ['C:\\Users\\bob\\docs\\a.md', 'local_home_path'],
+    ['D:/Users/bob/docs/a.md', 'local_home_path'],
+    ['sk-1234567890abcdef123456', 'secret_token'],
+    ['sk-live_1234567890abcdef1234', 'secret_token'],
+    ['sk-test_1234567890abcdef1234', 'secret_token'],
+    ['sk-proj-1234567890abcdef1234', 'secret_token'],
+    ['sk-ant-1234567890abcdef1234', 'secret_token'],
+    ['rk_live_1234567890abcdef1234', 'secret_token'],
+    ['ghp_1234567890abcdefghij1234', 'secret_token'],
+    ['github_pat_1234567890_abcdefghijklm', 'secret_token'],
+    ['glpat-1234567890abcdefghij', 'secret_token'],
+    ['xoxb-1234567890-abcdefghij', 'secret_token'],
+    ['AKIAIOSFODNN7EXAMPLE', 'secret_token'],
+    ['ASIAIOSFODNN7EXAMPLE', 'secret_token'],
+    ['AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGqe', 'secret_token'],
+    ['eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c', 'secret_token'],
+    ['Bearer eyJhbGciOiJIUzI1NiJ9.abc123456', 'bearer_auth'],
+    ['Bearer tok_9876543210abcdef', 'bearer_auth'],
+    ['Basic dXNlcjpwYXNzMTIzNDU2', 'bearer_auth'],
+    ['https://alice:supersecret@example.com/api', 'bearer_auth'],
+    ['-----BEGIN RSA PRIVATE KEY-----', 'private_key'],
+    ['-----BEGIN PGP PRIVATE KEY BLOCK-----', 'private_key'],
+    ['API_KEY=supersecret12345', 'env_secret_assignment'],
+    ['CLIENT_SECRET: "my_secret_value_99"', 'env_secret_assignment'],
+    ["DATABASE_PASSWORD='pg_pass_123456'", 'env_secret_assignment'],
+    ['"ACCESS_TOKEN": "tok_abc_12345678"', 'env_secret_assignment'],
+  ];
+  assert.ok(leakVariants.length >= 27);
+  for (const [sample, expectedRule] of leakVariants) {
+    const res = checkRedaction({ text: sample });
+    assert.equal(res.ok, false, `Must block leak variant: ${sample}`);
+    assert.ok(
+      res.violations.some((v) => v.rule === expectedRule),
+      `Expected rule ${expectedRule} for "${sample}", got ${JSON.stringify(res.violations)}`,
+    );
+  }
+  assert.equal(checkRedaction({ text: 'max_token=10000000' }).ok, true);
+  assert.equal(checkRedaction({ text: 'Bearer authentication_header' }).ok, true);
+
+  const tmp = makeTmpDir('waa-nf-v5-vault-');
+  const vault = path.join(tmp, 'vault');
+  try {
+    assert.equal(runVaultInit(vault).exitCode, 0);
+
+    const makeCard = (overrides = {}) => ({
+      idempotency_key: 'prop:t18-01#R1',
+      title: '测试卡标题',
+      target_layer: 'doc-vibe-map',
+      category: '缺乏可执行标准',
+      project: 'proj-a',
+      trigger_fact: '测试触发事实一。',
+      rule_gap: '规则缺口',
+      minimal_draft: '最小草案',
+      falsifiable_case: '正反例',
+      scope_and_unknowns: '边界',
+      ...overrides,
+    });
+
+    // 2) Prototype target_layer ("toString" / "__proto__") routed to malformed_cards without crashing
+    for (const [idx, badLayer] of ['toString', '__proto__'].entries()) {
+      writeFile(
+        vault,
+        `01-待聚合素材/R-20261223-bad00${idx}.md`,
+        [
+          '---',
+          '格式: "规则素材卡/1"',
+          `编号: "R-20261223-bad00${idx}"`,
+          `提交幂等键: "prop:bad-${idx}"`,
+          '完整性指纹: "sha256:000000000000000000000000"',
+          '现场事实指纹: "sha256:111111111111111111111111"',
+          `目标对象: "${badLayer}"`,
+          '---',
+          '# Bad Layer',
+        ].join('\n'),
+      );
+    }
+    const stProto = runVaultStatus({ vault });
+    assert.equal(stProto.exitCode, 0);
+    assert.equal(stProto.malformed_cards.length, 2);
+
+    // 3) Impossible calendar date 2026-99-99 rejected
+    const badDate = runVaultCapture(makeCard({ record_date: '2026-99-99' }), { vault });
+    assert.equal(badDate.exitCode, 1);
+    assert.equal(badDate.error_code, 'SCHEMA_INVALID');
+
+    // 4) content_hash catches project change on same idempotency_key (KEY_CONFLICT)
+    const c1 = runVaultCapture(makeCard({ idempotency_key: 'prop:t18-key#R1', project: 'proj-a' }), { vault });
+    assert.equal(c1.exitCode, 0);
+    const projConflict = runVaultCapture(makeCard({ idempotency_key: 'prop:t18-key#R1', project: 'proj-b' }), { vault });
+    assert.equal(projConflict.exitCode, 1);
+    assert.equal(projConflict.error_code, 'KEY_CONFLICT');
+
+    // 5) Surrogate-pair & emoji title slug slicing (zero broken UTF-16 surrogates)
+    const cSurr = runVaultCapture(
+      makeCard({
+        idempotency_key: 'prop:t18-surr#R1',
+        title: `${'a'.repeat(39)}𠀀𠀁🚀🔥`,
+        trigger_fact: '代理对标题切片测试事实。',
+      }),
+      { vault },
+    );
+    assert.equal(cSurr.exitCode, 0);
+    const surrBase = path.basename(cSurr.path);
+    assert.equal(
+      /(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(surrBase),
+      false,
+      `Broken surrogate in filename: ${surrBase}`,
+    );
+
+    // 6) Duplicate card_id flagged malformed
+    const dupCardPath = path.join(vault, '01-待聚合素材', 'R-20261223-zzdup.md');
+    fs.copyFileSync(c1.path, dupCardPath);
+    const stDup = runVaultStatus({ vault });
+    assert.ok(stDup.malformed_cards.some((m) => m.reason === 'duplicate card_id'));
+    fs.unlinkSync(dupCardPath);
+
+    // 7) 02/ EACCES degrades capture safely to draft_not_persisted
+    if (CAN_ENFORCE_CHMOD) {
+      withChmod(path.join(vault, '02-已吸收归档'), 0o000, () => {
+        const degraded = runVaultCapture(
+          makeCard({ idempotency_key: 'prop:t18-eacces#R1', trigger_fact: '归档不可读降级事实。' }),
+          { vault },
+        );
+        assert.equal(degraded.exitCode, 0);
+        assert.equal(degraded.status, 'draft_not_persisted');
+        assert.equal(degraded.reason, 'archived_dir_unreadable');
+      });
+    }
+
+    // 8) 3-tier triage_summary bucketing
+    const triVault = path.join(tmp, 'triage-vault');
+    assert.equal(runVaultInit(triVault).exitCode, 0);
+    const tScript = runVaultCapture(
+      makeCard({
+        idempotency_key: 'prop:tri-1#R1',
+        category: '复发需转脚本或测试',
+        trigger_fact: '需要转脚本的复发问题。',
+      }),
+      { vault: triVault },
+    );
+    const tCross1 = runVaultCapture(
+      makeCard({
+        idempotency_key: 'prop:tri-2#R1',
+        target_layer: '项目规则',
+        project: 'proj-1',
+        trigger_fact: '跨项目升级问题一。',
+      }),
+      { vault: triVault },
+    );
+    assert.equal(
+      runVaultCapture(
+        makeCard({
+          idempotency_key: 'prop:tri-3#R1',
+          target_layer: '项目规则',
+          project: 'proj-2',
+          related_root: tCross1.card_id,
+          trigger_fact: '跨项目升级问题二。',
+        }),
+        { vault: triVault },
+      ).exitCode,
+      0,
+    );
+    const tDefer = runVaultCapture(
+      makeCard({
+        idempotency_key: 'prop:tri-4#R1',
+        target_layer: '跨技能协同',
+        project: 'proj-solo',
+        trigger_fact: '单项目暂缓观察问题。',
+      }),
+      { vault: triVault },
+    );
+    assert.equal(tScript.exitCode, 0);
+    assert.equal(tDefer.exitCode, 0);
+    const triSt = runVaultStatus({ vault: triVault });
+    assert.equal(triSt.triage_summary.script_or_test_candidates.length, 1);
+    assert.equal(triSt.triage_summary.cross_project_promotions.length, 1);
+    assert.equal(triSt.triage_summary.single_project_deferrals.length, 1);
+
+    // 9) close --dry-run (0 mutation), preflight atomicity (02/ collision & 0555), CARD_ALREADY_CLOSED, hashless RE-* conflict
+    const closePayload = {
+      decision: 'adopted',
+      title: '结案测试',
+      card_ids: [tScript.card_id],
+      target_rules: 'doc-vibe-map',
+      summary: '摘要',
+      diff_or_note: '改动',
+      verification: '通过',
+      revisit_trigger: '无',
+    };
+    const dryClose = runVaultClose(closePayload, { vault: triVault, dryRun: true });
+    assert.equal(dryClose.exitCode, 0);
+    assert.equal(dryClose.status, 'dry_run_ready');
+    assert.equal(dryClose.would_move.length, 1);
+    assert.equal(fs.readdirSync(path.join(triVault, '03-规则演进记录')).length, 0);
+
+    // 02/ collision -> MOVE_CONFLICT, 0 RE-* written, 0 cards moved
+    const collideFile = path.join(triVault, '02-已吸收归档', path.basename(tScript.path));
+    fs.writeFileSync(collideFile, '# existing collision\n', 'utf8');
+    const colRes = runVaultClose(closePayload, { vault: triVault });
+    assert.equal(colRes.exitCode, 1);
+    assert.equal(colRes.error_code, 'MOVE_CONFLICT');
+    assert.equal(fs.readdirSync(path.join(triVault, '03-规则演进记录')).length, 0);
+    assert.equal(fs.existsSync(tScript.path), true);
+    fs.unlinkSync(collideFile);
+
+    // 02/ read-only 0555 -> VAULT_UNAVAILABLE, 0 RE-* written, 0 cards moved
+    if (CAN_ENFORCE_CHMOD) {
+      withChmod(path.join(triVault, '02-已吸收归档'), 0o555, () => {
+        const roRes = runVaultClose(closePayload, { vault: triVault });
+        assert.equal(roRes.exitCode, 1);
+        assert.equal(roRes.error_code, 'VAULT_UNAVAILABLE');
+        assert.equal(fs.readdirSync(path.join(triVault, '03-规则演进记录')).length, 0);
+        assert.equal(fs.existsSync(tScript.path), true);
+      });
+    }
+
+    // Real close adopted -> then CARD_ALREADY_CLOSED blocks rejected inversion
+    assert.equal(runVaultClose(closePayload, { vault: triVault }).exitCode, 0);
+    const invertRes = runVaultClose({ ...closePayload, decision: 'rejected', title: '反悔否决' }, { vault: triVault });
+    assert.equal(invertRes.exitCode, 1);
+    assert.equal(invertRes.error_code, 'CARD_ALREADY_CLOSED');
+
+    // Hashless RE-* conflict detection
+    writeFile(
+      triVault,
+      '03-规则演进记录/RE-20261223-nohash.md',
+      [
+        '---',
+        '格式: "规则演进/1"',
+        '编号: "RE-20261223-nohash"',
+        `决策幂等键: "deferred|${tDefer.card_id}"`,
+        '处置结果: "暂缓观察"',
+        '处置结果代码: "deferred"',
+        '归结卡片:',
+        `  - "${tDefer.card_id}"`,
+        '记录日期: "2026-12-23"',
+        '目标规则范围: "跨技能协同"',
+        '---',
+        '# 原始无哈希标题',
+      ].join('\n'),
+    );
+    const hashlessConf = runVaultClose(
+      {
+        ...closePayload,
+        decision: 'deferred',
+        title: '冲突的新标题',
+        card_ids: [tDefer.card_id],
+      },
+      { vault: triVault },
+    );
+    assert.equal(hashlessConf.exitCode, 1);
+    assert.equal(hashlessConf.error_code, 'DECISION_KEY_CONFLICT');
+
+    // 10) Default status 0-read on rules vs explicit read-only status --audit-rules
+    const ruleRoot = path.join(tmp, 'rule-root');
+    const claudeMd = writeFile(
+      ruleRoot,
+      'CLAUDE.md',
+      [
+        '# CLAUDE Rules',
+        'Dead ref [missing](./ghost-rule.md) and `/Users/alice/missing/file.md`.',
+        ...Array.from({ length: 205 }, (_, i) => `- rule line ${i + 1}`),
+      ].join('\n'),
+    );
+    const agentsMd = writeFile(ruleRoot, 'AGENTS.md', `# AGENTS\n${'x'.repeat(33000)}\n`);
+    const credEnv = writeFile(ruleRoot, '.env', 'API_KEY=sk-neverread1234567890\n');
+    const claudeBefore = fs.readFileSync(claudeMd);
+    const agentsBefore = fs.readFileSync(agentsMd);
+
+    // Default status does NOT touch rule files (returns no rule_audit)
+    const stNoAudit = runVaultStatus({ vault: triVault });
+    assert.equal(stNoAudit.rule_audit, undefined);
+
+    const stAudit = runVaultStatus({
+      vault: triVault,
+      auditRules: true,
+      ruleRoot,
+      ruleFiles: [claudeMd, agentsMd, credEnv],
+    });
+    assert.equal(stAudit.exitCode, 0);
+    assert.equal(stAudit.rule_audit.over_budget_count, 2);
+    assert.ok(stAudit.rule_audit.dead_path_count >= 2);
+    const claudeEntry = stAudit.rule_audit.audited_files.find((f) => f.path.endsWith('/CLAUDE.md'));
+    assert.equal(claudeEntry.over_budget, true);
+    assert.ok(claudeEntry.dead_path_refs.some((r) => r.startsWith('~/')));
+    assert.equal(JSON.stringify(stAudit.rule_audit).includes('/Users/alice/'), false);
+    assert.ok(stAudit.rule_audit.refused_files.some((r) => r.reason === 'credential_file_refused'));
+    // Byte-identical (0 writes)
+    assert.equal(Buffer.compare(fs.readFileSync(claudeMd), claudeBefore), 0);
+    assert.equal(Buffer.compare(fs.readFileSync(agentsMd), agentsBefore), 0);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// T19: Strict CLI Matrix & Isolated Read-Only Git Test (--no-optional-locks)
+// ============================================================================
+test('T19: strict CLI exits 64 on unknown/swallowed/prototype args (0 stray dirs) & read-only Git leaves .git/index intact', () => {
+  const tmp = makeTmpDir('waa-nf-cli-git-');
+  const emptyCwd = path.join(tmp, 'empty-cwd');
+  fs.mkdirSync(emptyCwd, { recursive: true });
+  try {
+    // 1) --version on both tools
+    const docVer = runCli(DOC_TOOL, ['--version']);
+    assert.equal(docVer.status, 0);
+    assert.equal(docVer.stdout.trim(), '5.0.0');
+    const vaultVer = runCli(VAULT_TOOL, ['--version']);
+    assert.equal(vaultVer.status, 0);
+    assert.equal(vaultVer.stdout.trim(), '5.0.0');
+
+    // 2) Unknown flags, flag-swallowing, prototype commands -> exit 64 & 0 stray dirs
+    const badCliCases = [
+      [DOC_TOOL, ['check', '--forcebind']],
+      [DOC_TOOL, ['check', '--dryrun']],
+      [DOC_TOOL, ['check', '--retired', '--json']],
+      [DOC_TOOL, ['verify', '--proposal', '--after']],
+      [DOC_TOOL, ['toString']],
+      [DOC_TOOL, ['constructor']],
+      [VAULT_TOOL, ['init', '--forcebind', path.join(tmp, 'v')]],
+      [VAULT_TOOL, ['capture', '--dryrun']],
+      [VAULT_TOOL, ['status', '--vault', '--json']],
+      [VAULT_TOOL, ['toString']],
+      [VAULT_TOOL, ['constructor']],
+    ];
+    for (const [tool, args] of badCliCases) {
+      const res = runCli(tool, args, {}, { cwd: emptyCwd });
+      assert.equal(res.status, 64, `Expected exit 64 for ${path.basename(tool)} ${args.join(' ')}, got ${res.status}`);
+    }
+    assert.deepEqual(fs.readdirSync(emptyCwd), [], 'CLI errors must create 0 stray files/dirs');
+
+    // 3) Isolated git init with stat-dirty file proving --no-optional-locks never mutates .git/index
+    const repo = path.join(tmp, 'git-repo');
+    const appJs = writeFile(repo, 'src/app.js', 'export const v = 1;\n');
+    writeFile(repo, 'README.md', '# Git Test Repo\nBody.\n');
+
+    const gitEnv = {
+      PATH: process.env.PATH,
+      HOME: path.join(tmp, 'git-home'),
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+    };
+    fs.mkdirSync(gitEnv.HOME, { recursive: true });
+    const gitRun = (args) => {
+      const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: gitEnv });
+      assert.equal(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`);
+      return r;
+    };
+    gitRun(['init', '-q']);
+    gitRun(['config', 'user.email', 'test@example.com']);
+    gitRun(['config', 'user.name', 'Test User']);
+    gitRun(['add', 'README.md', 'src/app.js']);
+    gitRun(['commit', '-q', '-m', 'init']);
+
+    // Make src/app.js stat-dirty (mtime changed, identical content) and pin .git/index mtime 60s in the past
+    const nowSec = Math.floor(Date.now() / 1000);
+    const indexPath = path.join(repo, '.git', 'index');
+    fs.utimesSync(appJs, nowSec + 10, nowSec + 10);
+    fs.utimesSync(indexPath, nowSec - 60, nowSec - 60);
+    const beforeIdx = fs.statSync(indexPath);
+
+    for (const sub of ['inventory', 'check', 'sense']) {
+      const r = runCli(DOC_TOOL, [sub, repo, '--json']);
+      assert.equal(r.status, 0, `${sub} failed: ${r.stderr}`);
+    }
+    const afterIdx = fs.statSync(indexPath);
+    assert.equal(afterIdx.ino, beforeIdx.ino, '.git/index inode must not change');
+    assert.equal(afterIdx.mtimeMs, beforeIdx.mtimeMs, '.git/index mtime must not change');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// T20: 8-Process Real Parallel Concurrency Stress Test (vault-tool.mjs)
+// ============================================================================
+test('T20: 8-process real parallel vault capture (same key / same fact) & close produce exact atomic outcomes', async () => {
+  const tmp = makeTmpDir('waa-nf-concurrency-');
+  const vaultA = path.join(tmp, 'vault-same-key');
+  const vaultB = path.join(tmp, 'vault-same-fact');
+  const vaultC = path.join(tmp, 'vault-close');
+  try {
+    assert.equal(runVaultInit(vaultA).exitCode, 0);
+    assert.equal(runVaultInit(vaultB).exitCode, 0);
+    assert.equal(runVaultInit(vaultC).exitCode, 0);
+
+    const baseCard = {
+      idempotency_key: 'prop:conc-key-01#R1',
+      title: '并发同键测试卡',
+      target_layer: 'doc-vibe-map',
+      category: '复发需转脚本或测试',
+      project: 'conc-proj',
+      trigger_fact: '并发场景下同幂等键仅应落盘一张卡。',
+      rule_gap: '缺少文件锁会导致重复写盘。',
+      minimal_draft: '使用独占文件锁串行化同库写入。',
+      falsifiable_case: '8 进程并发写入后 01/ 仅存 1 张卡。',
+      scope_and_unknowns: '仅限本地同机并发。',
+    };
+
+    // 1) 8 parallel captures with identical idempotency_key -> 1 persisted + 7 exact_retry
+    const sameKeyFile = writeFile(tmp, 'same-key.json', JSON.stringify(baseCard));
+    const sameKeyRuns = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        runCliAsync(VAULT_TOOL, ['capture', '--input', sameKeyFile, '--vault', vaultA, '--json']),
+      ),
+    );
+    const sameKeyStatuses = sameKeyRuns.map((r) => {
+      assert.equal(r.status, 0, `same-key child failed: ${r.stdout} ${r.stderr}`);
+      return JSON.parse(r.stdout).status;
+    });
+    assert.equal(sameKeyStatuses.filter((s) => s === 'persisted').length, 1);
+    assert.equal(sameKeyStatuses.filter((s) => s === 'exact_retry').length, 7);
+    assert.equal(fs.readdirSync(path.join(vaultA, '01-待聚合素材')).filter((f) => f.endsWith('.md')).length, 1);
+
+    // 2) 8 parallel captures with distinct keys & identical trigger_fact -> 1 persisted + 7 duplicate_fact_candidate
+    const sameFactRuns = await Promise.all(
+      Array.from({ length: 8 }, (_, idx) => {
+        const f = writeFile(
+          tmp,
+          `same-fact-${idx}.json`,
+          JSON.stringify({ ...baseCard, idempotency_key: `prop:conc-fact-${idx}#R1`, title: `并发同事实-${idx}` }),
+        );
+        return runCliAsync(VAULT_TOOL, ['capture', '--input', f, '--vault', vaultB, '--json']);
+      }),
+    );
+    const sameFactStatuses = sameFactRuns.map((r) => JSON.parse(r.stdout).status);
+    assert.equal(sameFactStatuses.filter((s) => s === 'persisted').length, 1);
+    assert.equal(sameFactStatuses.filter((s) => s === 'duplicate_fact_candidate').length, 7);
+    assert.equal(sameFactRuns.filter((r) => r.status === 0).length, 1);
+    assert.equal(sameFactRuns.filter((r) => r.status === 2).length, 7);
+    assert.equal(fs.readdirSync(path.join(vaultB, '01-待聚合素材')).filter((f) => f.endsWith('.md')).length, 1);
+
+    // 3) 8 parallel closes on same card set -> 1 closed + 7 reused_and_closed, 1 RE-* file, 0 MOVE_CONFLICT
+    const cA = runVaultCapture(
+      { ...baseCard, idempotency_key: 'prop:conc-close-1#R1', trigger_fact: '待结案并发事实一。' },
+      { vault: vaultC },
+    );
+    const cB = runVaultCapture(
+      { ...baseCard, idempotency_key: 'prop:conc-close-2#R1', trigger_fact: '待结案并发事实二。' },
+      { vault: vaultC },
+    );
+    assert.equal(cA.exitCode, 0);
+    assert.equal(cB.exitCode, 0);
+    const closeFile = writeFile(
+      tmp,
+      'close-conc.json',
+      JSON.stringify({
+        decision: 'adopted',
+        title: '并发结案测试',
+        card_ids: [cA.card_id, cB.card_id],
+        target_rules: 'doc-vibe-map',
+        summary: '已落地文件锁',
+        diff_or_note: '引入 withFileLockSync',
+        verification: '8 进程并发通过',
+        revisit_trigger: '出现竞态时重审',
+      }),
+    );
+    const closeRuns = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        runCliAsync(VAULT_TOOL, ['close', '--input', closeFile, '--vault', vaultC, '--json']),
+      ),
+    );
+    const closeParsed = closeRuns.map((r) => {
+      assert.equal(r.status, 0, `close child failed: ${r.stdout} ${r.stderr}`);
+      return JSON.parse(r.stdout);
+    });
+    assert.equal(closeParsed.filter((x) => x.status === 'closed').length, 1);
+    assert.equal(closeParsed.filter((x) => x.status === 'reused_and_closed').length, 7);
+    assert.equal(closeParsed.filter((x) => x.error_code === 'MOVE_CONFLICT').length, 0);
+    assert.equal(fs.readdirSync(path.join(vaultC, '03-规则演进记录')).filter((f) => f.endsWith('.md')).length, 1);
+    assert.equal(fs.readdirSync(path.join(vaultC, '01-待聚合素材')).filter((f) => f.endsWith('.md')).length, 0);
+    assert.equal(fs.readdirSync(path.join(vaultC, '02-已吸收归档')).filter((f) => f.endsWith('.md')).length, 2);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// T21: Post-Review Hardening Regressions (Findings #1-#7 from Adversarial Audit)
+// ============================================================================
+test('T21: blocks freeze .scratch symlink escapes, fixes verify --after drift/tree gates, literal-loss boundaries, audit-rules precision, redaction variants & CLI/git guards', () => {
+  const tmp = makeTmpDir('waa-neat-t21-');
+  try {
+    // 1) Finding #1: freeze rejects symlinked .scratch -> .claude and .scratch -> outside dir
+    const f1Proj = path.join(tmp, 'f1-proj');
+    const claudeDir = path.join(tmp, '.claude');
+    const outsideDir = path.join(tmp, 'outside-dir');
+    fs.mkdirSync(claudeDir, { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+    writeFile(f1Proj, 'a.md', '# A\nhello\n');
+    fs.symlinkSync(claudeDir, path.join(f1Proj, '.scratch'));
+    const frzClaude = runFreeze({
+      targetDir: f1Proj,
+      planData: { project: 'esc', items: [{ id: 'C1', summary: 's', targets: ['a.md'], evidences: ['口述依据'] }] },
+    });
+    assert.equal(frzClaude.exitCode, 1);
+    assert.equal(frzClaude.result.error_code, 'PROTECTED_RULE_TARGET');
+    assert.deepEqual(fs.readdirSync(claudeDir), []);
+
+    const f1Proj2 = path.join(tmp, 'f1-proj2');
+    writeFile(f1Proj2, 'a.md', '# A\nhello\n');
+    fs.symlinkSync(outsideDir, path.join(f1Proj2, '.scratch'));
+    const frzOut = runFreeze({
+      targetDir: f1Proj2,
+      out: path.join(f1Proj2, '.scratch', 'x.lock.json'),
+      planData: { project: 'esc2', items: [{ id: 'C1', summary: 's', targets: ['a.md'], evidences: ['口述依据'] }] },
+    });
+    assert.equal(frzOut.exitCode, 1);
+    assert.deepEqual(fs.readdirSync(outsideDir), []);
+
+    // 2) Finding #3: obeying pre-write TARGET_DRIFTED skip passes --after; tree/cross-file check errors block view3
+    const f3Ws = path.join(tmp, 'f3-ws');
+    const f3A = writeFile(f3Ws, 'a.md', '# A\nold\n');
+    const f3B = writeFile(f3Ws, 'b.md', '# B\nold\n');
+    const f3H = writeFile(f3Ws, 'handoff.md', '# H\n## 待办\n- [ ] T1\n');
+    const f3Lock = runFreeze({
+      targetDir: f3Ws,
+      planData: {
+        project: 'f3',
+        handoff: 'handoff.md',
+        items: [
+          { id: 'C1', summary: 'update a', targets: ['a.md'], evidences: ['口述依据'], handoff_todos: ['T1'] },
+          { id: 'C2', summary: 'update b', targets: ['b.md'], evidences: ['口述依据'] },
+        ],
+      },
+    });
+    assert.equal(f3Lock.exitCode, 0);
+    const [preA, preH] = runSnapshot([f3A, f3H]).result.files;
+    // External drift hits b.md before write -> pre-write skips C2, executes C1
+    writeFile(f3Ws, 'b.md', '# B\nexternally drifted\n');
+    const preF3 = runVerify({ targetDir: f3Ws, lock: f3Lock.result.lock_path });
+    assert.equal(preF3.exitCode, 0);
+    assert.deepEqual(preF3.result.executable_items.map((x) => x.id), ['C1']);
+    writeFile(f3Ws, 'a.md', '# A\nupdated\n');
+    const [postA] = runSnapshot([f3A]).result.files;
+    const afterF3Ok = runVerify({
+      targetDir: f3Ws,
+      lock: f3Lock.result.lock_path,
+      after: true,
+      expect: [`a.md@${preA.sha256_12}->${postA.sha256_12}`],
+    });
+    assert.equal(afterF3Ok.exitCode, 0);
+    assert.equal(afterF3Ok.result.verdict, 'passed');
+    assert.equal(afterF3Ok.result.views.view2_files.find((f) => f.path === 'b.md').role, 'untouched_skipped');
+
+    // Cross-file broken anchor and tree-level MISSING_TRUNK MUST block view3_handoff_todos (never 'closed')
+    writeFile(f3Ws, 'other.md', '# Other\nSee [bad](./a.md#nonexistent).\n');
+    writeFile(f3Ws, 'handoff.md', '# H\n## 待办\n- [x] T1\n');
+    const [postH] = runSnapshot([f3H]).result.files;
+    const afterCrossFail = runVerify({
+      targetDir: f3Ws,
+      lock: f3Lock.result.lock_path,
+      after: true,
+      expect: [`a.md@${preA.sha256_12}->${postA.sha256_12}`, `handoff.md@${preH.sha256_12}->${postH.sha256_12}`],
+    });
+    assert.equal(afterCrossFail.exitCode, 1);
+    assert.equal(afterCrossFail.result.views.view3_handoff_todos[0].status, 'blocked');
+
+    writeFile(f3Ws, 'other.md', '# Other\n<!-- doc-vibe-map\nrole: branch\n-->\n上区\n---\n下区\n');
+    const afterTreeFail = runVerify({
+      targetDir: f3Ws,
+      lock: f3Lock.result.lock_path,
+      after: true,
+      expect: [`a.md@${preA.sha256_12}->${postA.sha256_12}`, `handoff.md@${preH.sha256_12}->${postH.sha256_12}`],
+    });
+    assert.equal(afterTreeFail.exitCode, 1);
+    assert.equal(afterTreeFail.result.views.view1_items.find((i) => i.id === 'C1').status, 'failed');
+    assert.equal(afterTreeFail.result.views.view3_handoff_todos[0].status, 'blocked');
+
+    // 3) Finding #4: --audit-rules ignores slash prose FPs, catches dead links after ```inline```, refuses non-.md symlink
+    const f4Dir = path.join(tmp, 'f4-rules');
+    const f4Rule = writeFile(
+      f4Dir,
+      'CLAUDE.md',
+      [
+        '# Rules',
+        'States: `DONE/PARTIAL/FAILED`, `application/json`, `React/Next.js`, `规则素材卡/1`, `adopted/rejected`.',
+        '```inline``` text on same line',
+        'Real dead link: [missing](./truly-missing.md).',
+      ].join('\n'),
+    );
+    const plainTxt = writeFile(f4Dir, 'plain-note.txt', 'not markdown\n');
+    const aliasMd = path.join(f4Dir, 'alias.md');
+    fs.symlinkSync(plainTxt, aliasMd);
+    const f4Vault = path.join(tmp, 'f4-vault');
+    runVaultInit(f4Vault);
+    const f4St = runVaultStatus({ vault: f4Vault, auditRules: true, ruleFiles: [f4Rule, aliasMd] });
+    assert.equal(f4St.rule_audit.audited_files.length, 1);
+    assert.deepEqual(f4St.rule_audit.audited_files[0].dead_path_refs, ['./truly-missing.md']);
+    assert.equal(f4St.rule_audit.refused_files.length, 1);
+    assert.equal(f4St.rule_audit.refused_files[0].reason, 'non_markdown_file');
+
+    // 4) Finding #5: UNDECLARED_LITERAL_LOSS catches ->ABSENT deletion & --flag vs --flag-other boundary; dup [C1] blocked
+    const f5Ws = path.join(tmp, 'f5-ws');
+    const f5A = writeFile(f5Ws, 'a.md', '# A\nRun `--flag` and `--flag-other`.\n');
+    const f5Lock = runFreeze({
+      targetDir: f5Ws,
+      planData: { project: 'f5', items: [{ id: 'C1', summary: 'edit', targets: ['a.md'], evidences: ['口述依据'] }] },
+    });
+    const [f5Pre] = runSnapshot([f5A]).result.files;
+    writeFile(f5Ws, 'a.md', '# A\nRun `--flag-other` only.\n');
+    const [f5Post] = runSnapshot([f5A]).result.files;
+    const f5SubLoss = runVerify({
+      targetDir: f5Ws,
+      lock: f5Lock.result.lock_path,
+      after: true,
+      expect: [`a.md@${f5Pre.sha256_12}->${f5Post.sha256_12}`],
+    });
+    assert.equal(f5SubLoss.exitCode, 1);
+    assert.ok(f5SubLoss.result.views.view1_items[0].reasons.includes('UNDECLARED_LITERAL_LOSS'));
+    fs.unlinkSync(f5A);
+    const f5DelLoss = runVerify({
+      targetDir: f5Ws,
+      lock: f5Lock.result.lock_path,
+      after: true,
+      expect: [`a.md@${f5Pre.sha256_12}->ABSENT`],
+    });
+    assert.equal(f5DelLoss.exitCode, 1);
+    assert.ok(f5DelLoss.result.views.view1_items[0].reasons.includes('UNDECLARED_LITERAL_LOSS'));
+
+    const dupProp = writeFile(
+      f5Ws,
+      '过程文件/dup-prop.md',
+      [
+        '# 提案',
+        '## 一、拟落盘结论与依据',
+        '- [ ] **[C1]** 第一条未勾选',
+        `  - 拟写目标：\`b.md@ABSENT\``,
+        '  - 关键依据：口述依据',
+        '  - 关联 Handoff 待办：T1',
+        '- [x] **[C1]** 重复编号试图绕过',
+        `  - 拟写目标：\`b.md@ABSENT\``,
+        '  - 关键依据：口述依据',
+        '  - 关联 Handoff 待办：T1',
+      ].join('\n'),
+    );
+    const dupPre = runVerify({ targetDir: f5Ws, proposal: dupProp });
+    assert.equal(dupPre.exitCode, 1);
+    assert.ok(dupPre.result.skipped_items.every((s) => s.reasons.includes('DUPLICATE_ITEM_ID')));
+
+    // 5) Finding #6: expanded checkRedaction catches camelCase/hyphen/short keys, DB URLs & /Volumes/*/Users/
+    const extraLeaks = [
+      'apiKey: "FAKE_TEST_TOKEN_1234567890"',
+      'clientSecret: "FAKE_TEST_SECRET_1234567890"',
+      'accessToken="FAKE_TEST_ACCESS_1234567890"',
+      'api-key=FAKE_TEST_KEY_1234567890',
+      'DB_PASS=FAKE_TEST_PASS_1234567890',
+      'AUTH_KEY=FAKE_TEST_AUTH_1234567890',
+      'postgres://admin:FAKE_PASS_12345@db.example.com:5432/prod',
+      'redis://default:FAKE_PASS_12345@cache.example.com:6379',
+      '/Volumes/Backup/Users/alice/work/doc.md',
+    ];
+    for (const sample of extraLeaks) {
+      assert.equal(checkRedaction({ trigger_fact: sample }).ok, false, `Must redact: ${sample}`);
+    }
+    assert.equal(checkRedaction({ trigger_fact: 'maxTokens: 4096 and max_token=10000000' }).ok, true);
+
+    // 6) Finding #7: CLI flag outside read blocked, check <repo>/.git blocked, snapshot EACCES error, vault missing --input exit 64
+    const f7Ws = path.join(tmp, 'f7-ws');
+    writeFile(tmp, 'outside-secret.mjs', 'const flags = "--only-outside-flag";\n');
+    writeFile(f7Ws, 'doc.md', '# Doc\nRun `node ../outside-secret.mjs --only-outside-flag --missing-flag`.\n');
+    writeFile(f7Ws, '.git/notes.md', '# Git internal\n');
+    const f7Chk = runCheck({ targetDir: f7Ws });
+    assert.equal(f7Chk.result.warnings.filter((w) => w.code === 'STALE_CLI_FLAG').length, 0);
+    const f7Git = runCheck({ targetDir: path.join(f7Ws, '.git') });
+    assert.equal(f7Git.exitCode, 1);
+    assert.equal(f7Git.result.warnings[0].code, 'PROTECTED_RULE_TARGET');
+
+    const missCap = runCli(VAULT_TOOL, ['capture', '--json']);
+    assert.equal(missCap.status, 64);
+    const missCls = runCli(VAULT_TOOL, ['close', '--json']);
+    assert.equal(missCls.status, 64);
+
+    if (CAN_ENFORCE_CHMOD) {
+      const lockedParent = path.join(f7Ws, 'locked-parent');
+      const hiddenFile = writeFile(lockedParent, 'x.md', '# x\n');
+      withChmod(lockedParent, 0o000, () => {
+        const snapLocked = runSnapshot([hiddenFile]).result.files[0];
+        assert.equal(snapLocked.exists, null);
+        assert.ok(Boolean(snapLocked.error));
+      });
+    }
+
+    // 7) Findings #9-#12: macOS /tmp & symlinked-ws freeze --out, 3-card correction cluster, redaction non-FPs & lock dup IDs
+    const tmpF9 = fs.mkdtempSync('/tmp/waa-nf-f9-');
+    try {
+      const realWsF9 = path.join(tmp, 'f9-real-ws');
+      const f9Proj = path.join(realWsF9, 'proj');
+      writeFile(f9Proj, 'a.md', '# A\ncontent\n');
+      const symWsF9 = path.join(tmp, 'f9-sym-ws');
+      fs.symlinkSync(realWsF9, symWsF9);
+      const f9Plan = { project: 'f9', items: [{ id: 'C1', summary: 'edit a', targets: ['a.md'], evidences: ['口述依据'] }] };
+
+      const outTmp1 = path.join(tmpF9, 'ok1.lock.json');
+      const frzTmp1 = runFreeze({ targetDir: f9Proj, out: outTmp1, planData: f9Plan });
+      assert.equal(frzTmp1.exitCode, 0, JSON.stringify(frzTmp1.result));
+      assert.equal(fs.existsSync(outTmp1), true);
+
+      const outTmp2 = path.join(tmp, 'f9-tmpdir', 'ok2.lock.json');
+      const frzTmp2 = runFreeze({ targetDir: f9Proj, out: outTmp2, planData: f9Plan });
+      assert.equal(frzTmp2.exitCode, 0, JSON.stringify(frzTmp2.result));
+      assert.equal(fs.existsSync(outTmp2), true);
+
+      const outSym3 = path.join(symWsF9, 'proj', '.scratch', 'ok3.lock.json');
+      const frzSym3 = runFreeze({ targetDir: path.join(symWsF9, 'proj'), out: outSym3, planData: f9Plan });
+      assert.equal(frzSym3.exitCode, 0, JSON.stringify(frzSym3.result));
+      assert.equal(fs.existsSync(outSym3), true);
+
+      const badSymOut = path.join(symWsF9, 'proj', 'outside-scratch.lock.json');
+      const frzSymBad = runFreeze({ targetDir: path.join(symWsF9, 'proj'), out: badSymOut, planData: f9Plan });
+      assert.equal(frzSymBad.exitCode, 1);
+      assert.equal(frzSymBad.result.error_code, 'INVALID_OUT_PATH');
+
+      const escLinkF9 = path.join(tmpF9, 'esc-claude');
+      fs.symlinkSync(claudeDir, escLinkF9);
+      const frzTmpEsc = runFreeze({ targetDir: f9Proj, out: path.join(escLinkF9, 'x.lock.json'), planData: f9Plan });
+      assert.equal(frzTmpEsc.exitCode, 1);
+      assert.deepEqual(fs.readdirSync(claudeDir), []);
+
+      // Finding #12: hand-edited .lock.json with duplicate id: "C1" rejected with DUPLICATE_ITEM_ID
+      const validLockObj = JSON.parse(fs.readFileSync(outSym3, 'utf8'));
+      const dupLockObj = { ...validLockObj, items: [validLockObj.items[0], { ...validLockObj.items[0] }] };
+      const dupLockPath = writeFile(f9Proj, '.scratch/dup-id.lock.json', `${JSON.stringify(dupLockObj, null, 2)}\n`);
+      const dupLockVerify = runVerify({ targetDir: f9Proj, lock: dupLockPath });
+      assert.equal(dupLockVerify.exitCode, 1);
+      assert.equal(dupLockVerify.result.skipped_items.length, 2);
+      assert.ok(dupLockVerify.result.skipped_items.every((s) => s.reasons.includes('DUPLICATE_ITEM_ID')));
+    } finally {
+      fs.rmSync(tmpF9, { recursive: true, force: true });
+    }
+
+    // Finding #10: 3-card cluster R1(proj-old) + R2(proj-old -> proj-new) + R3(proj-second) counts 2 projects
+    const f10Vault = path.join(tmp, 'f10-vault');
+    assert.equal(runVaultInit(f10Vault).exitCode, 0);
+    const makeCard = (id, root, proj, corr, factHash) =>
+      [
+        '---',
+        '格式: "规则素材卡/1"',
+        `编号: "${id}"`,
+        '记录日期: "2026-06-01"',
+        `提交幂等键: "prop:f10#${id}"`,
+        `完整性指纹: "sha256:${'a'.repeat(24)}"`,
+        `现场事实指纹: "sha256:${factHash}"`,
+        '目标对象: "doc-vibe-map"',
+        '类型: "缺乏可执行标准"',
+        `来源项目标识: "${proj}"`,
+        `关联原事件编号: "${root}"`,
+        `项目归属更正: "${corr}"`,
+        '---',
+        `# ${id} 标题`,
+        '',
+        '- **现场触发事实**：示例事实',
+      ].join('\n');
+    writeFile(f10Vault, '01-待聚合素材/R-20260601-001.md', makeCard('R-20260601-001', '无', 'proj-old', '无', '1'.repeat(24)));
+    writeFile(
+      f10Vault,
+      '01-待聚合素材/R-20260601-002.md',
+      makeCard('R-20260601-002', 'R-20260601-001', 'proj-new', 'proj-old → proj-new', '2'.repeat(24)),
+    );
+    const st2Cards = runVaultStatus({ vault: f10Vault });
+    assert.equal(st2Cards.triage_summary.cross_project_promotions.length, 0);
+    assert.equal(st2Cards.triage_summary.single_project_deferrals.length, 1);
+    assert.deepEqual(st2Cards.triage_summary.single_project_deferrals[0].known_projects, ['proj-new']);
+
+    writeFile(
+      f10Vault,
+      '01-待聚合素材/R-20260601-003.md',
+      makeCard('R-20260601-003', 'R-20260601-001', 'proj-second', '无', '3'.repeat(24)),
+    );
+    const st3Cards = runVaultStatus({ vault: f10Vault });
+    assert.equal(st3Cards.triage_summary.cross_project_promotions.length, 1);
+    assert.equal(st3Cards.triage_summary.cross_project_promotions[0].distinct_known_projects, 2);
+    assert.deepEqual(st3Cards.triage_summary.cross_project_promotions[0].known_projects, ['proj-new', 'proj-second']);
+    assert.equal(st3Cards.groups_by_target_layer['doc-vibe-map'].distinct_known_projects, 2);
+
+    // Finding #11: redaction allows full_pass/partial_pass/pass/pwd prose while blocking DB_PASS & adminPass
+    const f11Safe = 'full_pass: verified_clean; partial_pass: scope_subset; pass: verified_all_tests; pwd: /workspace/demo';
+    assert.equal(checkRedaction({ trigger_fact: f11Safe }).ok, true);
+    const f11Cap = runVaultCapture(
+      {
+        idempotency_key: 'prop:f11-safe#R1',
+        title: '非密钥状态词放行',
+        target_layer: 'doc-vibe-map',
+        category: '缺乏可执行标准',
+        project: 'demo-proj',
+        trigger_fact: f11Safe,
+        rule_gap: '验证 full_pass/pwd 不误报。',
+        minimal_draft: '仅对含凭据前缀的 PASS/PWD 拦截。',
+        falsifiable_case: '状态词放行且 DB_PASS 拦截。',
+        scope_and_unknowns: '仅限脱敏检查。',
+      },
+      { vault: f10Vault },
+    );
+    assert.equal(f11Cap.exitCode, 0, JSON.stringify(f11Cap));
+    assert.equal(checkRedaction({ trigger_fact: 'DB_PASS=FAKE_TEST_PASS_1234567890' }).ok, false);
+    assert.equal(checkRedaction({ trigger_fact: 'adminPass: "FAKE_TEST_PASS_1234567890"' }).ok, false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
