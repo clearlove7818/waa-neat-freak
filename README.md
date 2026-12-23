@@ -1,91 +1,144 @@
 # waa-neat-freak
+<!-- doc-vibe-map
+角色与主权：树干；本文唯一维护全局基线与当前状态、仓库目录布局、双引擎契约边界与维护红线；上游同步与受控升级规则归属分枝 UPGRADE.md，历史演进与上游映射归属演进台账 UPSTREAM-BASELINE.md，第三方署名与许可原文归属 THIRD_PARTY_NOTICES.md。
+结构与冷热：双区止步线；上半区为面向产品与项目负责人的全景产品视图，下半区为研发与跨会话 AI 查阅的机器契约、唯一基线槽 #baseline 与关联模块导航（演进记录独立归入演进台账）。
+维护自检：写前重读磁盘最新稿；上半区零代码字面量、路径、配置键、提交号、版本号与跳转链；改标题直刷同树链接、全树仅 #baseline 留 <a id>；外链沉底、零私有路径、纯结果自包含且现役红线零静默丢失。
+-->
 
-手动三锁（`MANUAL-ONLY`）的正交双引擎 Agent Skill（`v4.0.1`），以零依赖只读引擎 `scripts/doc-tool.mjs` 驱动活文档蒸馏、存量冷审计与 Handoff 防丢核销，以零依赖脚本 `scripts/vault-tool.mjs` 承接显式规则素材库沉淀与复盘，全程死守「绝不修改用户自定义规则链」硬边界。
+让活文档常保准确，让规则经验可复盘而不越界。本技能提供正交双引擎治理能力，帮助团队在日常开发收尾与存量冷审计时同步长期母本、安全核销交接待办，并在显式授权下积累规则改进素材，全程守住「绝不修改用户自定义规则」硬边界。
 
-本技能持续以开源 [`KKKKhazix/khazix-skills`](https://github.com/KKKKhazix/khazix-skills)（`neat-freak/`，MIT）作为上游演进参考并支持一句话只读同步评估（见 [UPGRADE.md](UPGRADE.md) 与 [UPSTREAM-BASELINE.md](UPSTREAM-BASELINE.md)），署名与完整 MIT 许可原文见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+## 双核心能力与手动触发边界
 
-## 双核心使命与上游同步
+全部能力受手动三锁保护，仅在负责人显式唤起或当次消息亲口点名时运行，日志、草稿或文档中偶然提及绝不误触。
 
-1. **使命 A · 活文档蒸馏与冷审计（`scripts/doc-tool.mjs`）**
-   - 覆盖**任务后蒸馏**与**存量冷审计**两种场景，兼容单篇、多单篇与 `doc-vibe-map` 地图树，有无 Git 均适用。
-   - 遵循「你是编辑，不是记录员」、四级证据阶梯、绝对日期防腐坏、5 准入/5 拒收与存量保护、双向残名清扫及双轨改进建议。
-   - 统一经 `inventory → verify（写前门禁）→ 写母本 → check（承接与 --retired 扫残）→ Handoff 核销 → verify --after` 输出三张互不撒谎独立视图与 `Δ lines`。
-2. **使命 B · 规则进化素材库（`scripts/vault-tool.mjs`，仅显式触发）**
-   - 仅在用户勾选提案 `[Rk]`、手工直录或发起复盘时运行；内置模板、硬脱敏闸门、规范哈希幂等、坏卡容错与未绑定 `状态：暂未入库` 降级，绝不阻断使命 A。
-   - 复盘按 6 维诊断尺与体积预算输出《规则进化决策包》后**永久硬暂停**，由用户在技能外改完规则后再回库 `close` 原子归档。
-3. **升级路由 · 一句话上游同步（[UPGRADE.md](UPGRADE.md)）**
-   - 显式调用并说明上游 `neat-freak` 或 `doc-vibe-map` 有更新时，自动绕过素材库、只读对比本地上游雷达或远端差异，输出四段式决策包并在 0 写盘处硬暂停。
+| 能力模块 | 启动方式 | 解决什么问题 | 核心红线 |
+| --- | --- | --- | --- |
+| 活文档整理与体检 | 手动显式唤起；支持零参数自动感知现场并先亮三行摘要 | 兼顾任务收尾更新与存量冷审计，替换过时描述、拦截硬错与隐蔽删失，待长期母本承接通过后再核销交接待办 | 受保护规则与凭据零读零写；整理不等于授权删文件；获批删除只进废纸篓 |
+| 规则素材库与复盘 | 仅在用户勾选、显式直录或点名复盘时运行 | 将跨会话反复踩坑的规则摩擦脱敏入库，按三级毕业分流给出取舍建议，并按需只读核查目标规则体积与失效路径 | 复盘输出决策包后永久暂停；任何口令下绝不代改用户规则，外部改完后再回库归档 |
+| 上游标杆只读评估 | 用户显式点名上游更新或评估外部标杆时进入 | 只读对照上游变更与历史重看表，剥离包装后按四问标尺给出四段式取舍决策包 | 评估阶段零写盘、完全绕过规则素材库，等待负责人拍板后再按授权范围实施 |
 
-## 运行前提与四端调用
+## 低心智负担的日常体验与防误伤保障
 
-- **运行时**：宿主仅需 **Node.js >= 18**（零 npm 外部依赖）；无 Node 时诚实降级为手工抽检（`manual_partial`）。
-- **四端零强依赖**：独立运行于 Claude Code、OpenAI Codex、OpenCode 与 Antigravity CLI；未挂载 `doc-vibe-map`、`waa-relax-go` 或 `tech-doc-style-chinese` 时以内置 5 条兜底红线自足、静默跳过未装技能。
+不读源码的负责人无需拼装复杂参数或核对长串摘要，直接按日常直白中文即可掌控整理边界。
 
-| 客户端 | 手动显式调用入口 |
-|---|---|
-| **Claude Code / OpenCode / Antigravity CLI** | `/waa-neat-freak ...` |
-| **OpenAI Codex** | `$waa-neat-freak ...` |
+- **零参数自动感知与简洁决策卡**：直接唤起本技能时，系统先只读检查未完任务锁、变更现场、交接待办与冗余副本，先给三行直白摘要再自动分流至续跑锁单、收尾整理或存量冷审计；涉及多篇改动时自动生成不含校验摘要的简洁决策卡，每条至多五行，用直白中文即可批准或跳过。
+- **编辑心智、反静默丢失与真实核验**：长期文档只承接现行唯一真相，优先替换旧段而非末尾堆砌流水账；写后门禁自动拦截未经声明的硬字面量流失，并提示缺少绝对日期的模糊时间表述以及与真实代码脱节的过期命令和参数。
+- **四端独立运行与按需零侵入**：支持主流四款编程客户端独立安装，零外部强依赖；不强制建立本地规则素材库，也绝不静默建库或篡改个人配置，未建库时自动输出脱敏草稿并保证活文档主线照常完成。
 
-常用口令示例（Codex 将 `/waa-neat-freak` 替换为 `$waa-neat-freak`）：
+---
+> 以下为研发、运维与跨会话 AI 查阅的技术契约与维护红线；产品阅读可到此结束。
+
+<a id="baseline"></a>
+## 全局基线与当前状态
+
+本节为全树唯一全局基线槽，分枝与演进台账仅引用 `#baseline`，不复写全局基线表。
+
+- **发布基线与当前状态**：当前主线基线为 **`v5.0.0`（截至 `2026-12-24`，托管于公开仓库 [clearlove7818/waa-neat-freak][repo]，承接上一标签基线 `v4.0.1` `main@4a279b5`）**，全仓收敛为 **15 文件零外部依赖双深模块架构**（新增内部底座 `scripts/lib/core-guard.mjs` 与 `scripts/lib/role-classifier.mjs`，双引擎共用唯一安全守卫、脱敏、文件锁、原子写、严格 CLI 解析与 3 层角色分类器）。
+- **运行时与四端零强依赖**：宿主仅需 **Node.js >= 18**（零第三方 npm 包）；无 Node 时诚实降级为手工抽检（`manual_partial`）。独立运行于 Claude Code、OpenAI Codex、OpenCode 与 Antigravity CLI，未挂载 `doc-vibe-map`、`waa-relax-go` 或 `tech-doc-style-chinese` 时以内置兜底红线自足并静默跳过未装技能。
+- **手动三锁（`MANUAL-ONLY`）**：`SKILL.md` 声明 `disable-model-invocation: true` 与 `MANUAL-ONLY.` 前缀，`agents/openai.yaml` 声明 `allow_implicit_invocation: false` 与 54 字符 `short_description`（符合 25–64 字符规格）。
+- **已验范围与未验边界**：
+  - **已验目标**：全量隔离自动化回归测试 `node --test tests/neat-freak.test.mjs` 实跑 `21/21` 全通（覆盖 204+ `v3.0.0` 分类语料、29 项诊断码运行时触发、真实 v3 素材库兼容、8 进程并行写库并发压测与对抗加固回归），以及 `node scripts/doc-tool.mjs check .` 返回 `full_pass`（`0` 错误、`0` 警告、`map_tree`）。
+  - **未验边界（截至 `2026-12-24`）**：① Claude Code、OpenAI Codex、OpenCode、Antigravity CLI 四端真机 UI 发现与手动锁实测矩阵待安装后核验；② 原生 Windows NTFS 跨平台实跑待补验（当前已在 macOS 隔离沙箱完成全部 21 项回归与 8 进程并发压测）。
+
+## 仓库 15 文件结构与四端入口
+
+### 15 文件净仓清单
 
 ```text
-# 1. 使命 A：任务后收尾或存量冷审计
-/waa-neat-freak 目标目录：<文档目录>；以 <代码仓或最终产物路径> 为基线对齐活文档并核销 handoff 中的 <任务X>
-/waa-neat-freak 好久没收拾了，对 <文档目录> 做一次冷审计并列出冗余副本与过期表述
+waa-neat-freak/
+├── SKILL.md                           # 手动三锁总控入口（v5.0.0，<= 60 行）
+├── README.md                          # 本仓 doc-vibe-map 树干（全局基线 #baseline 与契约总览）
+├── LICENSE                            # 本仓 MIT 许可
+├── THIRD_PARTY_NOTICES.md             # 上游 khazix-skills 署名与 MIT 许可原文
+├── UPGRADE.md                         # 本仓 doc-vibe-map 分枝（上游同步与受控升级协议）
+├── UPSTREAM-BASELINE.md               # 本仓 doc-vibe-map 演进台账（上游索引、映射、重看表与倒序演进）
+├── agents/
+│   └── openai.yaml                    # Codex 手动触发锁元数据
+├── scripts/
+│   ├── doc-tool.mjs                   # 活文档与门禁引擎（sense / inventory / check / snapshot / freeze / verify）
+│   ├── vault-tool.mjs                 # 规则素材库引擎（template / init / capture / status / close）
+│   └── lib/
+│       ├── core-guard.mjs             # 共享底层守卫（路径/软链防护、脱敏、文件锁、原子写、只读 Git、严格 CLI）
+│       └── role-classifier.mjs        # 共享 3 层 Fail-Closed 角色分类器（兼容 v3 全部用例与显式 role: 键）
+├── references/
+│   ├── distillation-guide.md          # 编辑心智、证据阶梯、反静默丢失、5/5 筛选与 doc-vibe-map 落点
+│   ├── proposal-and-gate.md           # sense/freeze 机锁、兼容提案单、verify 门禁与 29 项诊断码全表
+│   └── rule-evolution.md              # 6 维诊断尺、三级毕业分流、只读 --audit-rules 与 vault-tool.mjs 契约
+└── tests/
+    └── neat-freak.test.mjs            # 双引擎与底座模块自动化回归测试套件
+```
 
-# 2. 使命 A：按批注后的 .md 提案单落盘
-使用 /waa-neat-freak 按批注后的提案执行落盘：<提案文件路径>
+### 四端手动显式调用入口
 
-# 3. 使命 B：显式复盘规则素材库（只出决策包，永久不改规则）
+- **Claude Code / OpenCode / Antigravity CLI**：`/waa-neat-freak`（支持零参数自动感知）或 `/waa-neat-freak <任务说明>`。
+- **OpenAI Codex**：`$waa-neat-freak`（支持零参数自动感知）或 `$waa-neat-freak <任务说明>`。
+
+```text
+# 1. 零参数自动感知（先看 3 行摘要，再自动分流续跑/收尾/冷审计）
+/waa-neat-freak
+
+# 2. 使命 A：指定目录收尾蒸馏或存量冷审计
+/waa-neat-freak 目标目录：<文档目录>；以 <代码仓路径> 为基线同步活文档并核销 handoff 中的 <任务X>
+
+# 3. 使命 A：按机锁决策卡或旧式 .md 提案单执行落盘
+使用 /waa-neat-freak 按决策卡全部批准落盘（或跳过 C2）：<锁单或提案路径>
+
+# 4. 使命 B：显式复盘规则素材库（支持只读体检目标规则，永久不改规则）
 /waa-neat-freak 复盘规则素材
 
-# 4. 升级路由：一句话上游同步评估（只读出决策包，0 写盘）
+# 5. 升级路由：一句话上游同步评估（只读出决策包，0 写盘）
 /waa-neat-freak neat-freak 有更新，waa-neat-freak 需要做适配更新
 ```
 
-## 引擎命令与回归自测
+## 双引擎 CLI 契约与维护红线
+
+### 引擎命令总览（严格 CLI 解析，非法参数统一退出码 `64`）
 
 ```bash
 # 运行完整自动化回归测试
 node --test tests/neat-freak.test.mjs
 
-# 活文档只读引擎（盘点 / 体检 / 快照 / 写前与写后门禁）
-node scripts/doc-tool.mjs inventory [targetDir] [--scope <rel>] [--archive-dir <dir>] [--code-repo <dir>] [--json]
-node scripts/doc-tool.mjs check [targetDir] [--scope <rel>] [--archive-dir <dir>] [--code-repo <dir>] [--retired <t1,t2>] [--json]
-node scripts/doc-tool.mjs snapshot <file...> [--json]
-node scripts/doc-tool.mjs verify [targetDir] [--proposal <file>] [--expect <spec>...] [--evidence <spec>...] [--after] [--json]
+# 版本查询
+node scripts/doc-tool.mjs --version
+node scripts/vault-tool.mjs --version
 
-# 规则素材库引擎（模板 / 初始化绑定 / 存卡 / 状态聚合 / 结案移卡）
-node scripts/vault-tool.mjs template <card|evolution>
+# 活文档引擎（感知 / 盘点 / 29 码体检 / 快照 / 冻结机锁与无哈希决策卡 / 写前与写后门禁）
+node scripts/doc-tool.mjs sense [targetDir] [--code-repo <dir>] [--json]
+node scripts/doc-tool.mjs inventory [targetDir] [--scope <rel>] [--archive-dir <dir>] [--code-repo <dir>] [--max-display <n>] [--max-scan <n>] [--json]
+node scripts/doc-tool.mjs check [targetDir] [--scope <rel>] [--archive-dir <dir>] [--code-repo <dir>] [--retired <t1,t2>] [--max-scan <n>] [--json]
+node scripts/doc-tool.mjs snapshot <file...> [--json]
+node scripts/doc-tool.mjs freeze [targetDir] --plan <jsonFile|-> [--out <lockPath>] [--code-repo <dir>] [--dry-run] [--json]
+node scripts/doc-tool.mjs verify [targetDir] [--lock <file>] [--approve <C1,C2>] [--skip <C3>] [--proposal <file>] [--expect <spec>...] [--evidence <spec>...] [--after] [--scope <rel>] [--code-repo <dir>] [--archive-dir <dir>] [--retired <t1,t2>] [--max-scan <n>] [--json]
+
+# 规则素材库引擎（模板 / 建库绑定 / 幂等存卡 / 三级分流与只读规则体检 / 原子结案）
+node scripts/vault-tool.mjs template <card|evolution> [--json]
 node scripts/vault-tool.mjs init <vaultDir> [--bind] [--force-bind] [--json]
 node scripts/vault-tool.mjs capture --input <jsonFile|-> [--vault <dir>] [--dry-run] [--json]
-node scripts/vault-tool.mjs status [--vault <dir>] [--json]
-node scripts/vault-tool.mjs close --input <jsonFile|-> [--vault <dir>] [--json]
+node scripts/vault-tool.mjs status [--vault <dir>] [--include-card] [--audit-rules] [--rule-file <path>...] [--rule-root <dir>] [--json]
+node scripts/vault-tool.mjs close --input <jsonFile|-> [--vault <dir>] [--dry-run] [--json]
 ```
 
-## 目录结构（13 文件精简净仓）
+### 跨会话接手与防退化红线
 
-```text
-waa-neat-freak/
-├── SKILL.md                           # 手动三锁总控入口（v4.0.1，≤ 105 行）
-├── README.md                          # 定位说明、四端调用、双引擎命令与目录索引
-├── LICENSE                            # 本仓 MIT 许可
-├── THIRD_PARTY_NOTICES.md             # 上游 khazix-skills 署名与 MIT 许可原文
-├── UPGRADE.md                         # 一句话上游同步与受控升级协议（S0→S5，只读硬暂停）
-├── UPSTREAM-BASELINE.md               # 上游依赖索引、7 项已吸收精华映射、重看表与演进简账
-├── agents/
-│   └── openai.yaml                    # Codex 手动触发锁元数据
-├── scripts/
-│   ├── doc-tool.mjs                   # 零依赖只读活文档引擎（inventory / check / snapshot / verify）
-│   └── vault-tool.mjs                 # 零依赖规则素材库引擎（template / init / capture / status / close）
-├── references/
-│   ├── distillation-guide.md          # 编辑心智、证据阶梯、5/5 与存量保护、doc-vibe-map 落点与双轨建议
-│   ├── proposal-and-gate.md           # 审阅路由、.md 提案骨架、doc-tool.mjs 隔离墙与 25 项诊断码
-│   └── rule-evolution.md              # 规则 6 维诊断尺、四档权限矩阵与 vault-tool.mjs 契约
-└── tests/
-    └── neat-freak.test.mjs            # 双引擎正负控自动化回归测试套件
-```
+- **严禁触碰受保护规则链与凭据**：双引擎共用 `scripts/lib/core-guard.mjs` 词法 + 深解析（64 跳）双重校验；使命 A 与存卡模式对 9 类项目规则路径、四端全局规则根与全部凭据文件（含 `id_rsa*` / `id_ed25519*` / `id_ecdsa*` / `id_dsa*` 后缀私钥）保持 0 字节零读；仅使命 B 档位 3 显式传入 `--audit-rules` 时只读核查目标 `.md` 规则文件，任何模式永久 0 写盘。
+- **写前冻结 + 写后反静默丢失**：`freeze` 仅允许写入 `<targetDir>/.scratch/`（或安全非受保护 `/tmp`）；`verify --after` 强制校验 `UNAUTHORIZED_TARGET_WRITE`、`CHECK_FAILED` 与 `UNDECLARED_LITERAL_LOSS`，杜绝越权写盘、带错核销 Handoff 或瘦身时静默删丢命令/路径/常量。
+- **v3 兼容与零回退基线**：保留 `classifyHeader` 导出、v3 全部 194 项分类用例、v3 `.md` 提案头/分节解析以及 v3 规则素材库只读兼容（`followup_archived`、`项目归属更正`、`本技能自身` 映射与 64-hex 前缀匹配）。
+- **安装态自检边界**：在源码仓运行 `node scripts/doc-tool.mjs check .` 应返回 `full_pass`（退出码 `0`）；若本技能已安装至 `~/.gemini/config/skills/` 等受保护全局规则根下，`check .` 会按预期返回 `PROTECTED_RULE_TARGET`（退出码 `1`），应改跑 `node --test tests/neat-freak.test.mjs` 走隔离临时副本自检。
 
-## 许可与致谢
+## 关联模块
 
-本仓自主设计与重构内容采用 [MIT License](LICENSE)；上游开源参考 `KKKKhazix/khazix-skills`（`neat-freak/`）的完整署名与 MIT 许可原文见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+以下同树文档与参考规范按单点主权分工维护，查阅上游参考仓请见文末外链：
+
+| 文档 | 角色 | 唯一维护范围 |
+| --- | --- | --- |
+| [上游同步与受控升级协议](UPGRADE.md) | `doc-vibe-map` 分枝 | 五条不变量、四问价值标尺与六阶段只读上游同步协议 |
+| [上游依赖基线与演进台账](UPSTREAM-BASELINE.md) | `doc-vibe-map` 演进台账 | 上游索引、已吸收精华与 v5.0 映射、重看表与倒序演进记录 |
+| [技能总控入口](SKILL.md) | 手动三锁总控 | 零参数 `sense` 路由、使命 A/B 执行序与按需参考索引 |
+| [活文档编辑蒸馏指南](references/distillation-guide.md) | 使命 A 语义参考 | 编辑心智、证据阶梯、反静默丢失、5/5 筛选与 `doc-vibe-map` 落点 |
+| [机锁提案与 29 码门禁表](references/proposal-and-gate.md) | 使命 A 机械参考 | `sense`/`freeze`/`verify` 契约、双载体路由与 29 项诊断码全表 |
+| [规则进化与素材库契约](references/rule-evolution.md) | 使命 B 契约参考 | 6 维诊断尺、三级毕业分流、只读 `--audit-rules` 与 `vault-tool.mjs` 契约 |
+| [第三方声明与上游许可](THIRD_PARTY_NOTICES.md) | 上游归属声明 | `KKKKhazix/khazix-skills`（[khazix-skills][khazix-skills]）署名、架构说明与 MIT 原文 |
+| [本仓 MIT 许可](LICENSE) | 许可协议 | 本仓库 MIT License 完整授权原文 |
+
+[repo]: https://github.com/clearlove7818/waa-neat-freak
+[khazix-skills]: https://github.com/KKKKhazix/khazix-skills

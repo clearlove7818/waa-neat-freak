@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-This repository (`waa-neat-freak`) is independently maintained under its `v4.0.0` orthogonal dual-engine architecture. It maintains an explicit upstream synchronization reference to the `neat-freak` skill in `KKKKhazix/khazix-skills` under the MIT License (tracked in [UPGRADE.md](UPGRADE.md) and [UPSTREAM-BASELINE.md](UPSTREAM-BASELINE.md)), while its runtime engines, protection boundaries, verification lifecycle, and rule-vault tooling are designed and implemented independently.
+This repository (`waa-neat-freak`) is independently maintained under its `v5.0.0` shared-library dual-engine architecture. It maintains an explicit upstream synchronization reference to the `neat-freak` skill in `KKKKhazix/khazix-skills` under the MIT License (tracked in [UPGRADE.md](UPGRADE.md) and [UPSTREAM-BASELINE.md](UPSTREAM-BASELINE.md)), while its runtime engines, shared guards, protection boundaries, verification lifecycle, and rule-vault tooling are designed and implemented independently.
 
 ## Upstream Attribution Table
 
@@ -8,14 +8,15 @@ This repository (`waa-neat-freak`) is independently maintained under its `v4.0.0
 |---|---|---|---|---|---|---|---|
 | `neat-freak` | `https://github.com/KKKKhazix/khazix-skills` | `neat-freak/` | `e9a59f44cf255b2397392a37433be78f524171bd` (repo HEAD `d7d6b2b20e6372e9be012d57897b7113d49b4f96`) | `2026-12-09T21:43:44Z` | `v4.0.0` | MIT | `Copyright (c) 2026 数字生命卡兹克` |
 
-## Architecture & Adaptation Notes (`v4.0.0`)
+## Architecture & Adaptation Notes (`v5.0.0`)
 
 - **Absorbed & adapted upstream ideas**: Editor-not-logger distillation mindset, evidence ladder with absolute dating, post-task and cold-audit workflows with stale-copy detection, bidirectional stale-name sweeping, 6-dimension rule-health diagnostics, dual-track improvement routing with cross-repo impact radar, and strict separation between documentation alignment and `trash`-only deletion authority.
-- **Autonomous `v4.0.0` orthogonal dual-engine design**:
-  - **MANUAL-ONLY lock** (`disable-model-invocation: true`, `agents/openai.yaml`, `MANUAL-ONLY.` prefix) and permanent zero-mutation wall covering 9 project rule paths, 4 global rule roots, `~/.codex/skills/`, generated memories, and credential files.
-  - **Read-only living-doc engine (`scripts/doc-tool.mjs`)**: zero-dependency Node.js >= 18 ESM core unifying `inventory`, `check`, `snapshot`, and `verify` (5-condition Fail-Closed pre-write gate, post-write 3-view receipt with `Δ lines`, `--retired` sweep, `MISSING_REFERENCED_PATH`, and 25 diagnostic codes).
-  - **Rule-evolution vault engine (`scripts/vault-tool.mjs`)**: zero-dependency deterministic tooling unifying `template`, `init`, `capture`, `status`, and `close` with hard redaction, canonical dual-hash idempotency, malformed-card fault tolerance, transparent `暂未入库` fallback, and atomic non-overwriting archival.
-  - **Consolidated 13-file layout**: 3 focused guides under `references/`, unified regression suite `tests/neat-freak.test.mjs`, and read-only upstream sync protocol in [UPGRADE.md](UPGRADE.md).
+- **Autonomous `v5.0.0` shared-library dual-engine design**:
+  - **MANUAL-ONLY lock** (`disable-model-invocation: true`, `agents/openai.yaml`, `MANUAL-ONLY.` prefix) and permanent zero-mutation wall covering 9 project rule categories, 4 global rule roots, `~/.codex/skills/`, generated memories, and credential files (including suffixed SSH keys `id_rsa*` / `id_ed25519*` / `id_ecdsa*` / `id_dsa*`).
+  - **Shared zero-dependency internal foundation (`scripts/lib/`)**: `scripts/lib/core-guard.mjs` (unified 64-hop symlink/path guards, expanded redaction, `.vault.lock` file locking, `fsync` crash-atomic writes, `--no-optional-locks` Git, strict CLI exit code `64`) and `scripts/lib/role-classifier.mjs` (deterministic 3-layer Fail-Closed classifier with explicit `role:` key and full v3 regression coverage).
+  - **Living-doc & gate engine (`scripts/doc-tool.mjs`)**: zero-dependency Node.js >= 18 ESM core unifying `sense` (0-arg auto-routing), `inventory`, `check` (29 diagnostic codes including `DUPLICATE_TRUNK`, `UNDATED_TEMPORAL_ASSERTION`, `STALE_PACKAGE_SCRIPT`, `STALE_CLI_FLAG`), `snapshot`, `freeze` (`.scratch/P-*.lock.json` machine lock + hash-free `<= 5`-line Decision Card), and `verify` (`--lock`/`--approve`/`--skip` + legacy `--proposal`, `UNDECLARED_LITERAL_LOSS` anti-loss guard, `UNAUTHORIZED_TARGET_WRITE`, `CHECK_FAILED`, 3-view receipt with `Δ lines`).
+  - **Rule-evolution vault engine (`scripts/vault-tool.mjs`)**: zero-dependency deterministic tooling unifying `template`, `init`, `capture`, `status` (3-tier graduation triage `triage_summary`, `--include-card`, and explicit read-only `--audit-rules` budget/dead-path checks with 0 writes), and preflight-atomic `close` (`--dry-run`, `CARD_ALREADY_CLOSED`, and full v3 legacy vault read compatibility).
+  - **Consolidated 15-file layout & living-doc `doc-vibe-map` tree**: `README.md` (`trunk` + `#baseline`), `UPGRADE.md` (`branch`), `UPSTREAM-BASELINE.md` (`ledger`), 3 focused guides under `references/`, 2 shared modules under `scripts/lib/`, and unified regression suite `tests/neat-freak.test.mjs`.
 
 ---
 
