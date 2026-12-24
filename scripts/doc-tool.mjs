@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * waa-neat-freak v5.0.0 — Zero-Dependency Document Engine
+ * waa-neat-freak v5.0.1 — Zero-Dependency Document Engine
  * Subcommands: sense | inventory | check | snapshot | freeze | verify
  * Node.js >= 18 ESM, stdlib + ./lib/core-guard.mjs + ./lib/role-classifier.mjs.
  */
@@ -2259,6 +2259,7 @@ function parseExpectSpec(rawSpec) {
       path: specPath,
       pre_sha: pre.sha,
       post_sha: post.sha,
+      has_explicit_pre: true,
       pre_lines: pre.pre_lines ?? post.pre_lines ?? null,
       pre_bytes: pre.pre_bytes ?? post.pre_bytes ?? null,
     };
@@ -2272,6 +2273,7 @@ function parseExpectSpec(rawSpec) {
     path: specPath,
     pre_sha: single.sha,
     post_sha: single.sha,
+    has_explicit_pre: false,
     pre_lines: single.pre_lines,
     pre_bytes: single.pre_bytes,
   };
@@ -2452,6 +2454,21 @@ function handleProposalSubfield(raw, cur) {
   }
 }
 
+function createProposalItem(im, sec) {
+  return {
+    id: im[2],
+    checked: im[1].toLowerCase() === 'x',
+    title: im[3].trim(),
+    temporality: '现状核实',
+    targets: sec === 4 ? extractSection4Targets(im[3]) : [],
+    evidences: [],
+    handoff_todos: [],
+    annotations: [],
+    approved_removals: [],
+    extraGateReasons: [],
+  };
+}
+
 function parseProposal(content) {
   const state = { handoffSnapshot: null, sec: 0, cur: null, inNote: false, s1: [], s2: [], s4: [], s5: [] };
   const itemRe = /^\s*-\s+\[([ xX])\]\s+(?:\*\*|`)?\[([CDR]\d+)\](?:\*\*|`)?\s*(.*)$/;
@@ -2485,19 +2502,7 @@ function parseProposal(content) {
     }
     const im = raw.match(itemRe);
     if (im && isMatchingItemSection(state.sec, im[2])) {
-      const targets = state.sec === 4 ? extractSection4Targets(im[3]) : [];
-      state.cur = {
-        id: im[2],
-        checked: im[1].toLowerCase() === 'x',
-        title: im[3].trim(),
-        temporality: '现状核实',
-        targets,
-        evidences: [],
-        handoff_todos: [],
-        annotations: [],
-        approved_removals: [],
-        extraGateReasons: [],
-      };
+      state.cur = createProposalItem(im, state.sec);
       (state.sec === 1 ? state.s1 : state.sec === 4 ? state.s4 : state.s5).push(state.cur);
       continue;
     }
@@ -2562,10 +2567,197 @@ function extractSection4Targets(title) {
 
 // ---- Subcommand 4: runFreeze (.lock.json + <=5-Line Hash-Free Decision Card) ----
 
+const FREEZE_PLAN_TOP_KEYS = new Set(['project', 'handoff', 'items']);
+const FREEZE_PLAN_ITEM_KEYS = new Set([
+  'id',
+  'title',
+  'summary',
+  'temporality',
+  'targets',
+  'evidences',
+  'handoff_todos',
+  'approved_removals',
+]);
+
+function isPlainObject(val) {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
+function isTargetInsideDocRoot(abs, docRoot) {
+  const parentDeep = resolveDeepPath(path.dirname(abs));
+  const candDeep = path.join(parentDeep, path.basename(abs));
+  const rel = getRelativeInside(docRoot, candDeep);
+  return Boolean(rel) && !hasSymlinkBelowRoot(docRoot, rel) && isContainedInRoot(candDeep, docRoot);
+}
+
+function computeTargetSnapshotSeal(t) {
+  const payload = JSON.stringify({
+    path: String(t.path ?? ''),
+    pre_sha: String(t.pre_sha ?? ''),
+    pre_lines: t.pre_lines ?? null,
+    pre_bytes: t.pre_bytes ?? null,
+    pre_literals: Array.isArray(t.pre_literals) ? t.pre_literals : null,
+  });
+  return sha256Hex(payload).slice(0, 24);
+}
+
+function computeHandoffSnapshotSeal(h) {
+  const payload = JSON.stringify({
+    path: String(h.path ?? ''),
+    pre_sha: String(h.pre_sha ?? ''),
+    pre_lines: h.pre_lines ?? null,
+    pre_bytes: h.pre_bytes ?? null,
+  });
+  return sha256Hex(payload).slice(0, 24);
+}
+
+function computeLockItemSeal(item, handoffPath) {
+  const payload = JSON.stringify({
+    id: String(item.id ?? ''),
+    temporality: String(item.temporality ?? ''),
+    target_seals: (item.targets || []).map((t) => String(t?.snapshot_seal ?? '')),
+    evidences: item.evidences || [],
+    handoff_todos: item.handoff_todos || [],
+    approved_removals: item.approved_removals || [],
+    handoff_path: handoffPath ? String(handoffPath) : null,
+  });
+  return sha256Hex(payload).slice(0, 24);
+}
+
+function computeLockCollectionSeal(lockId, handoffSnap, items) {
+  const payload = JSON.stringify({
+    lock_id: String(lockId ?? ''),
+    handoff_seal: handoffSnap ? String(handoffSnap.snapshot_seal ?? '') : null,
+    item_seals: (items || []).map((it) => String(it?.item_seal ?? '')),
+  });
+  return sha256Hex(payload).slice(0, 24);
+}
+
+function shasMatch(a, b) {
+  const sa = String(a || '').trim();
+  const sb = String(b || '').trim();
+  if (!VALID_SHA_RE.test(sa) || !VALID_SHA_RE.test(sb)) {
+    return false;
+  }
+  const la = sa.toLowerCase();
+  const lb = sb.toLowerCase();
+  if (la === 'absent' || lb === 'absent') {
+    return la === lb;
+  }
+  return la.startsWith(lb) || lb.startsWith(la);
+}
+
+function preShaMatchesRecord(expectedPreSha, actualPreSha, hasExplicitPre = true) {
+  if (!VALID_SHA_RE.test(String(expectedPreSha || ''))) {
+    return false;
+  }
+  if (!hasExplicitPre) {
+    return true;
+  }
+  return !actualPreSha || shasMatch(actualPreSha, expectedPreSha);
+}
+
+function isNonEmptyString(val) {
+  return typeof val === 'string' && val.trim().length > 0;
+}
+
+function isOptionalStringArray(val) {
+  return val === undefined || (Array.isArray(val) && val.every((x) => typeof x === 'string'));
+}
+
+function isValidPlanTarget(t) {
+  if (isNonEmptyString(t)) {
+    return true;
+  }
+  if (!isPlainObject(t)) {
+    return false;
+  }
+  const keys = Object.keys(t);
+  return keys.length === 1 && keys[0] === 'path' && isNonEmptyString(t.path);
+}
+
+function isValidPlanEvidence(ev) {
+  if (isNonEmptyString(ev)) {
+    return true;
+  }
+  if (!isPlainObject(ev)) {
+    return false;
+  }
+  const keys = Object.keys(ev);
+  if (keys.length === 0 || keys.some((k) => k !== 'raw' && k !== 'path')) {
+    return false;
+  }
+  const rawOk = ev.raw === undefined || isNonEmptyString(ev.raw);
+  const pathOk = ev.path === undefined || isNonEmptyString(ev.path);
+  return rawOk && pathOk && (isNonEmptyString(ev.raw) || isNonEmptyString(ev.path));
+}
+
+function validateFreezePlanItem(raw, idx) {
+  const n = idx + 1;
+  if (!isPlainObject(raw)) {
+    return { errorCode: 'INVALID_PLAN', error: `Plan item #${n} must be a plain object` };
+  }
+  for (const key of Object.keys(raw)) {
+    if (!FREEZE_PLAN_ITEM_KEYS.has(key)) {
+      return { errorCode: 'INVALID_PLAN', error: `Unknown key "${key}" in plan item #${n}` };
+    }
+  }
+  for (const field of ['id', 'title', 'summary']) {
+    if (raw[field] !== undefined && !isNonEmptyString(raw[field])) {
+      return { errorCode: 'INVALID_PLAN', error: `${field} in plan item #${n} must be a non-empty string` };
+    }
+  }
+  if (!Array.isArray(raw.targets) || raw.targets.length === 0 || !raw.targets.every(isValidPlanTarget)) {
+    return { errorCode: 'INVALID_PLAN', error: `Plan item #${n} requires a non-empty targets array of valid paths` };
+  }
+  if (!Array.isArray(raw.evidences) || raw.evidences.length === 0 || !raw.evidences.every(isValidPlanEvidence)) {
+    return { errorCode: 'INVALID_PLAN', error: `Plan item #${n} requires a non-empty evidences array of valid specs` };
+  }
+  if (raw.temporality !== undefined && raw.temporality !== null && raw.temporality !== '') {
+    if (raw.temporality !== '现状核实' && raw.temporality !== '固定历史快照') {
+      return { errorCode: 'INVALID_PLAN', error: `Invalid temporality in plan item #${n}: ${String(raw.temporality)}` };
+    }
+  }
+  if (!isOptionalStringArray(raw.handoff_todos) || !isOptionalStringArray(raw.approved_removals)) {
+    return { errorCode: 'INVALID_PLAN', error: `handoff_todos/approved_removals in plan item #${n} must be string[]` };
+  }
+  return null;
+}
+
+function validateFreezePlanSchema(data) {
+  if (!isPlainObject(data)) {
+    return { errorCode: 'INVALID_PLAN', error: 'Freeze plan must be a plain JSON object' };
+  }
+  for (const key of Object.keys(data)) {
+    if (!FREEZE_PLAN_TOP_KEYS.has(key)) {
+      return { errorCode: 'INVALID_PLAN', error: `Unknown top-level key in freeze plan: ${key}` };
+    }
+  }
+  if (data.project !== undefined && data.project !== null && data.project !== '' && !isNonEmptyString(data.project)) {
+    return { errorCode: 'INVALID_PLAN', error: 'Freeze plan project must be a non-empty string' };
+  }
+  if (!Array.isArray(data.items) || data.items.length === 0) {
+    return { errorCode: 'INVALID_PLAN', error: 'Freeze plan must contain a non-empty items array' };
+  }
+  if (data.handoff !== undefined && data.handoff !== null && data.handoff !== '' && !isValidPlanTarget(data.handoff)) {
+    return { errorCode: 'INVALID_PLAN', error: 'Freeze plan handoff must be a non-empty string or { path }' };
+  }
+  for (let i = 0; i < data.items.length; i++) {
+    const itemErr = validateFreezePlanItem(data.items[i], i);
+    if (itemErr) {
+      return itemErr;
+    }
+  }
+  return null;
+}
+
 function snapshotLockTarget(specPath, docRoot, globalRoots) {
   const abs = path.isAbsolute(specPath) ? path.resolve(specPath) : path.resolve(docRoot, specPath);
   if (isProtectedRulePath(abs, { baseDir: docRoot, globalRoots })) {
     return { protected: true, path: specPath };
+  }
+  if (!isTargetInsideDocRoot(abs, docRoot)) {
+    return { outOfBounds: true, path: specPath };
   }
   try {
     const st = fs.statSync(abs);
@@ -2574,7 +2766,7 @@ function snapshotLockTarget(specPath, docRoot, globalRoots) {
     }
     const buf = fs.readFileSync(abs);
     const content = decodeUtf8(buf);
-    return {
+    const snap = {
       path: specPath,
       pre_sha: sha256Hex(buf).slice(0, 12),
       pre_lines: countLines(content),
@@ -2582,9 +2774,18 @@ function snapshotLockTarget(specPath, docRoot, globalRoots) {
       pre_literals: extractHardLiterals(content),
       exists: true,
     };
+    return { ...snap, snapshot_seal: computeTargetSnapshotSeal(snap) };
   } catch (err) {
     if (err.code === 'ENOENT') {
-      return { path: specPath, pre_sha: 'ABSENT', pre_lines: 0, pre_bytes: 0, pre_literals: [], exists: false };
+      const snap = {
+        path: specPath,
+        pre_sha: 'ABSENT',
+        pre_lines: 0,
+        pre_bytes: 0,
+        pre_literals: [],
+        exists: false,
+      };
+      return { ...snap, snapshot_seal: computeTargetSnapshotSeal(snap) };
     }
     return { error: `Unable to read target ${specPath}: ${err.code || err.message}` };
   }
@@ -2698,6 +2899,9 @@ function snapshotItemDeps(id, rawTargets, rawEvs, docRoot, codeRepoRoot, globalR
     const snap = snapshotLockTarget(tPath, docRoot, globalRoots);
     if (snap.protected) {
       return { errorCode: 'PROTECTED_RULE_TARGET', error: `Protected target refused: ${tPath}` };
+    }
+    if (snap.outOfBounds) {
+      return { errorCode: 'INVALID_PLAN', error: `Target path escapes targetDir: ${tPath}` };
     }
     if (snap.error) {
       return { errorCode: 'ENTRY_UNREADABLE', error: snap.error };
@@ -2861,6 +3065,28 @@ function resolveFreezeOutPath(outFlag, docRoot, rawTargetDir, lockId, globalRoot
   return { errorCode: 'INVALID_OUT_PATH', error: `--out must stay inside <targetDir>/.scratch/ or /tmp: ${outFlag}` };
 }
 
+function snapshotFreezeHandoff(handoff, docRoot, globalRoots) {
+  if (!handoff) {
+    return { handoffSnap: null };
+  }
+  const hPath = typeof handoff === 'string' ? handoff.trim() : String(handoff.path || '').trim();
+  if (!hPath) {
+    return { handoffSnap: null };
+  }
+  const hs = snapshotLockTarget(hPath, docRoot, globalRoots);
+  if (hs.protected) {
+    return { errorCode: 'PROTECTED_RULE_TARGET', error: `Protected handoff path refused: ${hPath}` };
+  }
+  if (hs.outOfBounds) {
+    return { errorCode: 'INVALID_PLAN', error: `Target path escapes targetDir: ${hPath}` };
+  }
+  if (hs.error) {
+    return { errorCode: 'ENTRY_UNREADABLE', error: hs.error };
+  }
+  const hBase = { path: hs.path, pre_sha: hs.pre_sha, pre_lines: hs.pre_lines, pre_bytes: hs.pre_bytes };
+  return { handoffSnap: { ...hBase, snapshot_seal: computeHandoffSnapshotSeal(hBase) } };
+}
+
 export function runFreeze(options = {}) {
   const { targetDir = '.', plan = '', planData = null, out = '', codeRepo = '', dryRun = false } = options;
   const globalRoots = getGlobalRuleRoots();
@@ -2887,29 +3113,23 @@ export function runFreeze(options = {}) {
     }
     data = readRes.data;
   }
-  if (!data || typeof data !== 'object' || !Array.isArray(data.items) || data.items.length === 0) {
+  if (!data || typeof data !== 'object') {
     return fail('INVALID_PLAN', 'Freeze plan must be a JSON object with a non-empty items array');
+  }
+  const schemaErr = validateFreezePlanSchema(data);
+  if (schemaErr) {
+    return fail(schemaErr.errorCode, schemaErr.error);
   }
   const built = buildFreezeItems(data.items, docRoot, cr.root, globalRoots);
   if (built.error) {
     return fail(built.errorCode, built.error);
   }
-  let handoffSnap = null;
-  if (data.handoff) {
-    const hPath = typeof data.handoff === 'string' ? data.handoff.trim() : String(data.handoff.path || '').trim();
-    if (hPath) {
-      const hs = snapshotLockTarget(hPath, docRoot, globalRoots);
-      if (hs.protected) {
-        return fail('PROTECTED_RULE_TARGET', `Protected handoff path refused: ${hPath}`);
-      }
-      if (hs.error) {
-        return fail('ENTRY_UNREADABLE', hs.error);
-      }
-      handoffSnap = { path: hs.path, pre_sha: hs.pre_sha, pre_lines: hs.pre_lines, pre_bytes: hs.pre_bytes };
-    }
+  const hRes = snapshotFreezeHandoff(data.handoff, docRoot, globalRoots);
+  if (hRes.error) {
+    return fail(hRes.errorCode, hRes.error);
   }
   const rawTargetDir = path.resolve(targetDir);
-  return commitFreezeLock(data, built.items, handoffSnap, docRoot, rawTargetDir, out, dryRun, globalRoots, fail);
+  return commitFreezeLock(data, built.items, hRes.handoffSnap, docRoot, rawTargetDir, out, dryRun, globalRoots, fail);
 }
 
 function commitFreezeLock(data, items, handoffSnap, docRoot, rawTargetDir, outFlag, dryRun, globalRoots, fail) {
@@ -2922,13 +3142,16 @@ function commitFreezeLock(data, items, handoffSnap, docRoot, rawTargetDir, outFl
   if (outRes.error) {
     return fail(outRes.errorCode, outRes.error);
   }
+  const hPath = handoffSnap ? handoffSnap.path : null;
+  const sealedItems = items.map((it) => ({ ...it, item_seal: computeLockItemSeal(it, hPath) }));
   const lockObj = {
     lock_version: TOOL_VERSION,
     lock_id: lockId,
     created_at: new Date().toISOString(),
     target_dir: docRoot,
     handoff_snapshot: handoffSnap,
-    items,
+    items: sealedItems,
+    lock_seal: computeLockCollectionSeal(lockId, handoffSnap, sealedItems),
   };
   if (!dryRun) {
     try {
@@ -2981,28 +3204,7 @@ function resolveCheckHashPath(specPath, docRoot, codeRepoRoot, isEvidence) {
   return abs;
 }
 
-function checkFileHash(specPath, expectedSha, docRoot, codeRepoRoot, globalRoots, isEvidence = false) {
-  const abs = resolveCheckHashPath(specPath, docRoot, codeRepoRoot, isEvidence);
-  const prot =
-    isProtectedRulePath(abs, { baseDir: docRoot, globalRoots }) ||
-    (codeRepoRoot ? isProtectedRulePath(abs, { baseDir: codeRepoRoot, globalRoots }) : false);
-  const base = {
-    path: specPath,
-    abs_path: abs,
-    expected_sha: expectedSha,
-    actual_sha: null,
-    status: 'drifted',
-    protected_rule_refused: prot,
-    exists: false,
-    lines: null,
-    bytes: null,
-  };
-  if (prot) {
-    return { ...base, status: 'protected' };
-  }
-  if (!VALID_SHA_RE.test(String(expectedSha || ''))) {
-    return { ...base, status: 'invalid_spec', error: `Invalid SHA spec: ${expectedSha}` };
-  }
+function readFileHashStatus(abs, expectedSha, base) {
   let st;
   try {
     st = fs.statSync(abs);
@@ -3033,6 +3235,34 @@ function checkFileHash(specPath, expectedSha, docRoot, codeRepoRoot, globalRoots
   }
 }
 
+function checkFileHash(specPath, expectedSha, docRoot, codeRepoRoot, globalRoots, isEvidence = false) {
+  const abs = resolveCheckHashPath(specPath, docRoot, codeRepoRoot, isEvidence);
+  const prot =
+    isProtectedRulePath(abs, { baseDir: docRoot, globalRoots }) ||
+    (codeRepoRoot ? isProtectedRulePath(abs, { baseDir: codeRepoRoot, globalRoots }) : false);
+  const base = {
+    path: specPath,
+    abs_path: abs,
+    expected_sha: expectedSha,
+    actual_sha: null,
+    status: 'drifted',
+    protected_rule_refused: prot,
+    exists: false,
+    lines: null,
+    bytes: null,
+  };
+  if (prot) {
+    return { ...base, status: 'protected' };
+  }
+  if (!isEvidence && !isTargetInsideDocRoot(abs, docRoot)) {
+    return { ...base, status: 'invalid_spec', out_of_bounds: true, error: 'Target path escapes targetDir' };
+  }
+  if (!VALID_SHA_RE.test(String(expectedSha || ''))) {
+    return { ...base, status: 'invalid_spec', error: `Invalid SHA spec: ${expectedSha}` };
+  }
+  return readFileHashStatus(abs, expectedSha, base);
+}
+
 function checkEvidence(ev, docRoot, codeRepoRoot, globalRoots) {
   if (ev.kind === 'verbal') {
     return { ...ev, status: 'match', protected_rule_refused: false };
@@ -3043,7 +3273,8 @@ function checkEvidence(ev, docRoot, codeRepoRoot, globalRoots) {
       return { ...ev, status: 'protected', protected_rule_refused: true };
     }
     const hd = runGitReadOnly(repoAbs, ['rev-parse', '--verify', '-q', 'HEAD']);
-    const matched = hd.ok && hd.stdout.toLowerCase().startsWith(ev.expected_sha);
+    const expSha = String(ev.expected_sha || '').trim().toLowerCase();
+    const matched = /^[0-9a-f]{7,40}$/.test(expSha) && hd.ok && hd.stdout.toLowerCase().startsWith(expSha);
     return {
       ...ev,
       actual_sha: hd.ok ? hd.stdout.slice(0, 12) : null,
@@ -3106,44 +3337,151 @@ function buildTodoMap(s1) {
   return codePointSort([...map.entries()], (pair) => pair[0]);
 }
 
-function loadLockAsParsed(lockData, approveTerms, skipTerms) {
-  if (!lockData || typeof lockData !== 'object' || !Array.isArray(lockData.items)) {
+function isValidLockHandoff(h) {
+  if (!isPlainObject(h) || typeof h.path !== 'string' || !h.path.trim()) {
+    return false;
+  }
+  if (typeof h.pre_sha !== 'string' || !VALID_SHA_RE.test(h.pre_sha)) {
+    return false;
+  }
+  return typeof h.snapshot_seal === 'string' && h.snapshot_seal === computeHandoffSnapshotSeal(h);
+}
+
+function isValidLockEvidence(ev) {
+  if (!isPlainObject(ev)) {
+    return false;
+  }
+  if (ev.kind === 'verbal') {
+    return true;
+  }
+  if (ev.kind === 'git') {
+    return (
+      isNonEmptyString(ev.repo) &&
+      typeof ev.expected_sha === 'string' &&
+      /^[0-9a-f]{7,40}$/i.test(ev.expected_sha)
+    );
+  }
+  return isNonEmptyString(ev.path) && typeof ev.expected_sha === 'string' && VALID_SHA_RE.test(ev.expected_sha);
+}
+
+function parseLockTarget(t) {
+  if (!isPlainObject(t) || typeof t.path !== 'string' || !t.path.trim()) {
     return null;
   }
+  if (typeof t.pre_sha !== 'string' || !VALID_SHA_RE.test(t.pre_sha)) {
+    return null;
+  }
+  if (!Array.isArray(t.pre_literals) || t.pre_literals.some((x) => typeof x !== 'string')) {
+    return null;
+  }
+  if (typeof t.snapshot_seal !== 'string' || t.snapshot_seal !== computeTargetSnapshotSeal(t)) {
+    return null;
+  }
+  return {
+    raw: `${t.path}@${t.pre_sha}`,
+    path: t.path,
+    pre_sha: t.pre_sha,
+    post_sha: t.pre_sha,
+    pre_lines: t.pre_lines ?? null,
+    pre_bytes: t.pre_bytes ?? null,
+    pre_literals: t.pre_literals,
+  };
+}
+
+function parseLockItem(item, approveSet, skipSet, handoffPath) {
+  if (!isPlainObject(item) || !isNonEmptyString(item.id) || !Array.isArray(item.targets) || item.targets.length === 0) {
+    return null;
+  }
+  if (item.temporality !== '现状核实' && item.temporality !== '固定历史快照') {
+    return null;
+  }
+  if (!Array.isArray(item.evidences) || !item.evidences.every(isValidLockEvidence)) {
+    return null;
+  }
+  if (!isOptionalStringArray(item.handoff_todos) || !isOptionalStringArray(item.approved_removals)) {
+    return null;
+  }
+  const targets = [];
+  for (const rawTarget of item.targets) {
+    const parsedTarget = parseLockTarget(rawTarget);
+    if (!parsedTarget) {
+      return null;
+    }
+    targets.push(parsedTarget);
+  }
+  if (typeof item.item_seal !== 'string' || item.item_seal !== computeLockItemSeal(item, handoffPath)) {
+    return null;
+  }
+  const extraGateReasons = [];
+  let checked = true;
+  if (skipSet.has(item.id)) {
+    checked = false;
+    extraGateReasons.push('SKIPPED_BY_FLAG');
+  } else if (approveSet.size > 0 && !approveSet.has(item.id)) {
+    checked = false;
+    extraGateReasons.push('NOT_APPROVED');
+  }
+  return {
+    id: item.id,
+    checked,
+    title: typeof item.title === 'string' && item.title ? item.title : item.id,
+    temporality: item.temporality,
+    targets,
+    evidences: item.evidences,
+    handoff_todos: item.handoff_todos || [],
+    annotations: [],
+    approved_removals: item.approved_removals || [],
+    extraGateReasons,
+  };
+}
+
+function verifyLockCollectionSeal(lockData, s1) {
+  if (!isNonEmptyString(lockData.lock_id) || typeof lockData.lock_seal !== 'string') {
+    return false;
+  }
+  const hSnap = lockData.handoff_snapshot || null;
+  if (lockData.lock_seal === computeLockCollectionSeal(lockData.lock_id, hSnap, lockData.items)) {
+    return true;
+  }
+  const hasDupId = s1.some((it) => it.extraGateReasons.includes('DUPLICATE_ITEM_ID'));
+  if (!hasDupId) {
+    return false;
+  }
+  const seenSeals = new Set();
+  const uniqueItems = lockData.items.filter((it) => {
+    if (seenSeals.has(it.item_seal)) {
+      return false;
+    }
+    seenSeals.add(it.item_seal);
+    return true;
+  });
+  return lockData.lock_seal === computeLockCollectionSeal(lockData.lock_id, hSnap, uniqueItems);
+}
+
+function loadLockAsParsed(lockData, approveTerms, skipTerms) {
+  if (!isPlainObject(lockData) || !Array.isArray(lockData.items) || lockData.items.length === 0) {
+    return null;
+  }
+  if (lockData.handoff_snapshot !== undefined && lockData.handoff_snapshot !== null) {
+    if (!isValidLockHandoff(lockData.handoff_snapshot)) {
+      return null;
+    }
+  }
+  const handoffPath = lockData.handoff_snapshot ? lockData.handoff_snapshot.path : null;
   const approveSet = new Set(normalizeTerms(approveTerms));
   const skipSet = new Set(normalizeTerms(skipTerms));
-  const s1 = lockData.items.map((item) => {
-    const extraGateReasons = [];
-    let checked = true;
-    if (skipSet.has(item.id)) {
-      checked = false;
-      extraGateReasons.push('SKIPPED_BY_FLAG');
-    } else if (approveSet.size > 0 && !approveSet.has(item.id)) {
-      checked = false;
-      extraGateReasons.push('NOT_APPROVED');
+  const s1 = [];
+  for (const item of lockData.items) {
+    const parsedItem = parseLockItem(item, approveSet, skipSet, handoffPath);
+    if (!parsedItem) {
+      return null;
     }
-    return {
-      id: item.id,
-      checked,
-      title: item.title || item.id,
-      temporality: item.temporality === '固定历史快照' ? '固定历史快照' : '现状核实',
-      targets: (item.targets || []).map((t) => ({
-        raw: `${t.path}@${t.pre_sha}`,
-        path: t.path,
-        pre_sha: t.pre_sha,
-        post_sha: t.pre_sha,
-        pre_lines: t.pre_lines ?? null,
-        pre_bytes: t.pre_bytes ?? null,
-        pre_literals: Array.isArray(t.pre_literals) ? t.pre_literals : null,
-      })),
-      evidences: item.evidences || [],
-      handoff_todos: item.handoff_todos || [],
-      annotations: [],
-      approved_removals: item.approved_removals || [],
-      extraGateReasons,
-    };
-  });
+    s1.push(parsedItem);
+  }
   markDuplicateProposalItems(s1);
+  if (!verifyLockCollectionSeal(lockData, s1)) {
+    return null;
+  }
   return {
     isLock: true,
     handoffSnapshot: lockData.handoff_snapshot || null,
@@ -3213,6 +3551,14 @@ function collectPreWriteItems(parsed, vCtx, initialProt) {
   return { executable, skipped, checkedProt };
 }
 
+function isSection4TargetSafe(t, docRoot, globalRoots) {
+  const abs = path.resolve(docRoot, t.path);
+  if (isProtectedRulePath(abs, { baseDir: docRoot, globalRoots })) {
+    return false;
+  }
+  return isTargetInsideDocRoot(abs, docRoot);
+}
+
 function runVerifyPreWrite(vCtx) {
   const { parsed, expectSpecs, evidenceSpecs, docRoot, codeRepoRoot, globalRoots, mkVer } = vCtx;
   const directExp = expectSpecs.map((sp) => checkFileHash(sp.path, sp.pre_sha, docRoot, codeRepoRoot, globalRoots));
@@ -3250,13 +3596,13 @@ function runVerifyPreWrite(vCtx) {
       (d) =>
         d.checked &&
         d.annotations.length === 0 &&
-        !d.targets.some((t) => isProtectedRulePath(path.resolve(docRoot, t.path), { baseDir: docRoot, globalRoots })),
+        d.targets.every((t) => isSection4TargetSafe(t, docRoot, globalRoots)),
     )
     .map((d) => ({ id: d.id, title: d.title }));
   const approvedR = parsed.s5
     .filter((r) => r.checked && r.annotations.length === 0)
     .map((r) => ({ id: r.id, title: r.title }));
-  return mkVer(directOk && !checkedProt && executable.length > 0, {
+  return mkVer(directOk && !checkedProt && !handoffChk?.out_of_bounds && executable.length > 0, {
     handoff_snapshot: handoffChk,
     expect_checks: directExp,
     evidence_checks: directEv,
@@ -3329,6 +3675,9 @@ function buildCheckErrorsByFile(checkResult, canonKey) {
 }
 
 function literalMatchesPostToken(postToken, expectedLit) {
+  if (typeof postToken !== 'string' || typeof expectedLit !== 'string') {
+    return false;
+  }
   if (postToken === expectedLit) {
     return true;
   }
@@ -3405,6 +3754,12 @@ function buildPlanTargetMeta(parsed, canonKey) {
       }
     }
   }
+  if (parsed?.handoffSnapshot?.path) {
+    const hk = canonKey(parsed.handoffSnapshot.path);
+    if (!meta.has(hk)) {
+      meta.set(hk, parsed.handoffSnapshot);
+    }
+  }
   return meta;
 }
 
@@ -3425,7 +3780,14 @@ function initAfterState(vCtx, checkOut) {
     const chk = checkFileHash(sp.path, sp.post_sha, docRoot, codeRepoRoot, globalRoots);
     const dl = preLines !== null && chk.lines !== null ? chk.lines - preLines : null;
     const db = preBytes !== null && chk.bytes !== null ? chk.bytes - preBytes : null;
-    const rec = { ...chk, pre_sha: sp.pre_sha, post_sha: sp.post_sha, delta_lines: dl, delta_bytes: db };
+    const rec = {
+      ...chk,
+      pre_sha: sp.pre_sha,
+      post_sha: sp.post_sha,
+      has_explicit_pre: Boolean(sp.has_explicit_pre),
+      delta_lines: dl,
+      delta_bytes: db,
+    };
     expectByKey.set(k, rec);
     expectChecks.push(rec);
     deltas.push({ path: sp.path, lines: chk.lines, bytes: chk.bytes, delta_lines: dl, delta_bytes: db });
@@ -3515,6 +3877,9 @@ function attachAfterTarget(t, item, gate, isWritten, driftedEvs, allowedRemovals
       if (expRec.status !== 'match') {
         reasons.push(expRec.status === 'protected' ? 'PROTECTED_TARGET' : 'TARGET_MISMATCH');
       }
+      if (!preShaMatchesRecord(t.pre_sha, expRec.pre_sha, expRec.has_explicit_pre)) {
+        reasons.push('TARGET_MISMATCH');
+      }
       if (!b.check_ok) {
         reasons.push('CHECK_FAILED');
       }
@@ -3557,16 +3922,20 @@ function evaluateAfterHandoffStatus(handoffSnapshot, eligibleCount, vCtx, st) {
   }
   const hPath = handoffSnapshot.path;
   const hk = canonKey(hPath);
-  if (isProtectedRulePath(path.resolve(docRoot, hPath), { baseDir: docRoot, globalRoots })) {
+  const hAbs = path.resolve(docRoot, hPath);
+  if (isProtectedRulePath(hAbs, { baseDir: docRoot, globalRoots })) {
     st.anyProt = true;
     return { hStatus: 'protected', handoffError: 'PROTECTED_TARGET' };
   }
+  if (!isTargetInsideDocRoot(hAbs, docRoot)) {
+    return { hStatus: 'drifted', handoffError: 'HANDOFF_DRIFTED' };
+  }
   if (st.expectByKey.has(hk)) {
     const hRec = st.expectByKey.get(hk);
-    if (hRec.status !== 'match') {
+    if (hRec.status !== 'match' || !preShaMatchesRecord(handoffSnapshot.pre_sha, hRec.pre_sha, hRec.has_explicit_pre)) {
       return { hStatus: 'drifted', handoffError: 'HANDOFF_DRIFTED' };
     }
-    if (eligibleCount === 0 && hRec.post_sha !== hRec.pre_sha) {
+    if (eligibleCount === 0 && !shasMatch(handoffSnapshot.pre_sha, hRec.post_sha)) {
       const hb = st.buckets.get(hk);
       if (hb) {
         hb.unauthorized_write = true;
@@ -3967,6 +4336,11 @@ function printUsage(stream = process.stderr) {
       '[--skip <ids>] [--expect <spec> ...] [--evidence <spec> ...] [--after] [--scope <rel>] ' +
       '[--code-repo <dir>] [--archive-dir <dir>] [--retired <terms>] [--max-scan <n>] [--json]',
     '  doc-tool.mjs --version | --help',
+    'Freeze --plan JSON schema:',
+    '  Top-level: { project?, handoff?, items: [ ... ] }',
+    '  Item keys: id, title (or summary), temporality? ("现状核实" | "固定历史快照"),',
+    '             targets[] (non-empty), evidences[] (non-empty),',
+    '             handoff_todos?[], approved_removals?[]',
     '',
   ];
   stream.write(lines.join('\n'));

@@ -1,5 +1,5 @@
 /**
- * waa-neat-freak v5.0.0 — Shared Security, Redaction, Lock, Atomic-IO, Git & CLI Guard
+ * waa-neat-freak v5.0.1 — Shared Security, Redaction, Lock, Atomic-IO, Git & CLI Guard
  * Node.js >= 18 ESM, standard library only.
  */
 
@@ -8,7 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
-export const NEAT_FREAK_VERSION = '5.0.0';
+export const NEAT_FREAK_VERSION = '5.0.1';
 
 export const IGNORED_DIRS = new Set([
   '.git',
@@ -33,11 +33,15 @@ const PROTECTED_RULE_FILES = new Set([
   'gemini.md',
   '.cursorrules',
   'copilot-instructions.md',
+  'hooks.json',
+  'plugin.json',
 ]);
 
 const PROTECTED_RULE_DIRS = new Set([
   '.agents',
   '.agent',
+  '_agents',
+  '_agent',
   '.claude',
   '.codex',
   '.gemini',
@@ -60,6 +64,8 @@ const CREDENTIAL_FILES = new Set([
   'secrets.json',
   'secrets.yaml',
   'secrets.yml',
+  'mcp_config.json',
+  '.mcp.json',
 ]);
 
 const SAFE_ENV_FILES = new Set([
@@ -341,6 +347,10 @@ export function getGlobalRuleRoots(env = process.env) {
   const codexHome = String(env?.CODEX_HOME ?? '').trim();
   if (codexHome) {
     candidates.push(expandHome(codexHome, env));
+  }
+  const geminiCliHome = String(env?.GEMINI_CLI_HOME ?? '').trim();
+  if (geminiCliHome) {
+    candidates.push(expandHome(geminiCliHome, env));
   }
   const xdgConfig = String(env?.XDG_CONFIG_HOME ?? '').trim();
   if (xdgConfig) {
