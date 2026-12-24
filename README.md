@@ -33,7 +33,7 @@
 
 本节为全树唯一全局基线槽，分枝与演进台账仅引用 `#baseline`，不复写全局基线表。
 
-- **发布基线与当前状态**：当前版本为 **`v5.0.1`（截至 `2026-12-24`，在途／待合入 PR 后补填锚点，托管于公开仓库 [clearlove7818/waa-neat-freak][repo]，承接标签基线 `v5.0.0` `main@3039726` / `PR #1`）**，全仓收敛为 **15 文件零外部依赖双深模块架构**（内部底座 `scripts/lib/core-guard.mjs` 与 `scripts/lib/role-classifier.mjs`，双引擎共用唯一安全守卫、脱敏、文件锁、原子写、严格 CLI 解析与 3 层角色分类器）。
+- **发布基线与当前状态**：当前版本为 **`v5.0.1`（截至 `2026-12-24`，合入 `PR #2`，托管于公开仓库 [clearlove7818/waa-neat-freak][repo]，承接标签基线 `v5.0.0` `main@3039726` / `PR #1`）**，全仓收敛为 **15 文件零外部依赖双深模块架构**（内部底座 `scripts/lib/core-guard.mjs` 与 `scripts/lib/role-classifier.mjs`，双引擎共用唯一安全守卫、脱敏、文件锁、原子写、严格 CLI 解析与 3 层角色分类器）。
 - **运行时与四端零强依赖**：宿主仅需 **Node.js >= 18**（零第三方 npm 包）；无 Node 时诚实降级为手工抽检（`manual_partial`）。独立运行于 Claude Code、OpenAI Codex、OpenCode 与 Antigravity CLI，未挂载 `doc-vibe-map`、`waa-relax-go` 或 `tech-doc-style-chinese` 时以内置兜底红线自足并静默跳过未装技能。
 - **手动三锁（`MANUAL-ONLY`）**：`SKILL.md` 声明 `disable-model-invocation: true` 与 `MANUAL-ONLY.` 前缀，`agents/openai.yaml` 声明 `allow_implicit_invocation: false` 与 54 字符 `short_description`（符合 25–64 字符规格）。
 - **已验范围与未验边界**：
