@@ -7,7 +7,7 @@
 
 > 仅供 Agent 与现场审计查阅，现行规则以 [主文档全局基线](./README.md#baseline) 为准。
 
-本台账记录 `waa-neat-freak`（`v5.0.0` 双深模块底座与正交双引擎架构）的上游依赖索引、已吸收精华与自研机制落点、已否决项重看表与倒序演进记录。升级评估流程见 [UPGRADE.md](UPGRADE.md)；日常文档治理不读本文件。
+本台账记录 `waa-neat-freak`（`v5.0.1` 双深模块底座与正交双引擎架构）的上游依赖索引、已吸收精华与自研机制落点、已否决项重看表与倒序演进记录。升级评估流程见 [UPGRADE.md](UPGRADE.md)；日常文档治理不读本文件。
 
 ## 一、上游依赖与协同规范索引表
 
@@ -18,7 +18,7 @@
 | **`waa-relax-go`** | 可选表达协同（地图树上区低负担人类可读表达） | 宿主可选挂载技能（未装静默跳过） | 按需协同，零强依赖 | 自研协同技能 |
 | **`tech-doc-style-chinese`** | 可选技术文案协同（下区契约与技术文档规范） | 宿主可选挂载技能（未装静默跳过） | 按需协同，零强依赖 | 独立协同技能 |
 
-## 二、已吸收上游精华与 `v5.0.0` 自研机制落点映射表
+## 二、已吸收上游精华与 `v5.0.1` 自研机制落点映射表
 
 后续对比上游 `neat-freak` 新版差异时，先按本表直达 `waa-neat-freak` 对应落点做去重与增量评估：
 
@@ -45,8 +45,8 @@
 
 ## 四、倒序演进记录（保留近 5 轮）
 
+- **`2026-12-24`（`v5.0.1` Antigravity CLI 实跑加固补丁，承接 `v5.0.0` `main@3039726` / `PR #1`，`PR #2`）**：基于 Antigravity CLI（`agy`）安装态四工友全链路实跑与对抗证伪完成三项安全与校验加固及回归补齐——① 扩展 `scripts/lib/core-guard.mjs` 规则与凭据防护，纳入 Antigravity 下划线目录 `_agents/`/`_agent/`、定制文件 `hooks.json`/`plugin.json`、MCP 凭据配置 `mcp_config.json`/`.mcp.json`（含 `vault-tool.mjs --audit-rules` 拒读）与可选 `$GEMINI_CLI_HOME` 全局根，并同步补齐 `references/rule-evolution.md` 对 `v5.0.0` 既有 5 类脱敏扩展（URI 凭据与 camelCase / 连字符 / 缩写凭据赋值）的契约文档说明；② 收紧 `scripts/doc-tool.mjs` `freeze --plan` 输入 Schema 与嵌套标量类型校验，凡未知顶层或条目键、非法标量、缺失/空/非数组 `evidences` 或 `targets`/`handoff` 路径逃逸 `targetDir` 一律报 `INVALID_PLAN`（退出码 `1`）；③ 为 `.lock.json` 各目标快照、`handoff_snapshot` 与每条 item 写入本地防误改完整性铅封（`snapshot_seal`、`item_seal` 与顶层 `lock_seal`，并校验 `git`/`file` 依据非空合法 SHA；锁单误改或损坏在 `verify --lock` 报结构化 JSON `INPUT_INVALID`，退出码 `1`），`verify --after` 保持单 SHA 与 `pre->post` 双规格零回退并自动解析 `handoff_snapshot` 的 `delta_lines`/`delta_bytes`；同步在 `tests/neat-freak.test.mjs` 新增 `T22` 回归组使全量隔离回归扩展至 `22/22` 全通，并在 `references/proposal-and-gate.md`、`UPGRADE.md`（S0 非 Git 安装目录跳过 `git status`）与活文档地图树补齐零上下文接手契约。
 - **`2026-12-24`（`v5.0.0` 双深模块底座重构、五项机制升级与全仓 `doc-vibe-map` 活文档基线升级，`PR #1`）**：提取共享底层模块 `scripts/lib/core-guard.mjs`（统一路径/软链/凭据含 `id_rsa*` 后缀防护、5 类扩展脱敏、文件锁 `.vault.lock`、`fsync` 原子写、只读 Git 与退出码 `64` 严格 CLI）与 `scripts/lib/role-classifier.mjs`（完整恢复 v3 194 项分类用例、修复 `【Handoff】Protocol`/`handoff-process.md` 误放行并新增 `role:` 显式键），全仓演进为 15 文件；`scripts/doc-tool.mjs` 新增零参数 `sense`、`freeze` 机锁 `.scratch/P-*.lock.json` + `<= 5` 行无哈希决策卡、`verify --lock/--approve/--skip`、`UNDECLARED_LITERAL_LOSS`、`UNAUTHORIZED_TARGET_WRITE`、`CHECK_FAILED`、`--scope` 祖先树干探针与 29 项诊断码（新增 `DUPLICATE_TRUNK`、`UNDATED_TEMPORAL_ASSERTION`、`STALE_PACKAGE_SCRIPT`、`STALE_CLI_FLAG`）；`scripts/vault-tool.mjs` 新增 3 级毕业分流 `triage_summary`、显式只读 `status --audit-rules`、`status --include-card`、`close --dry-run`、`CARD_ALREADY_CLOSED`、preflight 原子结案及 v3 历史库完整兼容（`followup_archived`、`项目归属更正`、`本技能自身` 与 64-hex 前缀匹配）；本仓 `README.md`（树干 `#baseline`）、`UPGRADE.md`（分枝）与 `UPSTREAM-BASELINE.md`（演进台账）同步升级为标准 `doc-vibe-map` 地图树，全量隔离自动化回归测试扩展至 `21/21` 项全通。
 - **`2026-12-21`（`v4.0.1` 实跑边界补丁，`main@4a279b5`）**：修复 `--retired` 扫描误伤 `live_handoff` 迁移待办导致的核销死锁，放宽历史标题正则以识别带定语前缀的演进/历史小节（如 `滚动演进简账`、`版本演进`），并令 T12 自检在安装目录（`~/.gemini/config/skills/` 等受保护全局规则根下）具备零读阻断断言与临时副本便携自检能力。
 - **`2026-12-20`（`v4.0.0` 正交双引擎净仓重构与上游 7 项精华全量吸收，`9e966f8`）**：以正交双引擎重构全仓至 13 文件精简架构——`scripts/doc-tool.mjs` 新增 `verify`（写前 5 条件闸门 + 写后三视图与 `delta_lines`）、`stale_copy_candidates`、`--retired`（`RETIRED_TERM_RESIDUE`）、`MISSING_REFERENCED_PATH`、凭据零读保护与 25 项完整诊断码；新增 `scripts/vault-tool.mjs`（`template` / `init` / `capture` / `status` / `close`）；参考文档收敛为 3 份，回归测试统一为 `tests/neat-freak.test.mjs`；完整吸收上游 `neat-freak` 7 项核心精华并建立 `UPGRADE.md` 一句话上游同步通道。
 - **`2026-12-17`（`v3.0.0` 双使命与单一只读引擎初版，`a1cbc0b`）**：以单一 Node.js 只读引擎取代早期 `v2.0.0` 双脚本（`audit-inventory.sh` 与 `check-doc-health.mjs`），建立四档权限矩阵、9 类规则路径硬排除、双载体快照保鲜闭环与规则素材库协议。
-- **`2026-12-17`（`v2.0.0` `doc-vibe-map` 与 Handoff 专职治理重构）**：引入手动三锁、5 准入/5 拒收筛选尺、可批注 `.md` 提案单与无 Git 纯文档支持，彻底剥离对自定义规则链的扫描与改写。

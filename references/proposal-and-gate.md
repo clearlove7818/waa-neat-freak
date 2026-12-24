@@ -7,7 +7,27 @@
 1. **Step 0 · 现场自动感知（`sense`）**：用户零参数调用 `/waa-neat-freak`（或未指明模式）时，运行 `node scripts/doc-tool.mjs sense [targetDir] [--code-repo <dir>] [--json]`。引擎 100% 只读扫描 `.scratch/*.lock.json`、`.scratch/P-*.md`、Git 变更、活 Handoff 与 `stale_copy_candidates`，返回 `recommended_mode`（`resume_lock` | `post_task_distill` | `cold_audit`）、`in_flight_locks`、`in_flight_proposals` 与 3 行直白中文 `summary_lines`。先向用户展示 3 行摘要再推进。
 2. **首选通道 · 机锁 + 无哈希决策卡（`freeze` → 对话审批 → `verify --lock`）**：
    - 运行 `node scripts/doc-tool.mjs freeze [targetDir] --plan <jsonFile|-> [--out <lockPath>] [--code-repo <dir>] [--dry-run] [--json]`，引擎自动完成受保护路径零读拒访、拒绝符号链接 `.scratch` 逃逸、采集目标 `pre_sha`/`pre_lines`/`pre_bytes`/`pre_literals`、解析依据（含 `git:<repo>@HEAD`）与可选 `handoff` 快照，以 `exclusive` 原子方式写入 `<targetDir>/.scratch/P-<project>-<YYYYMMDD>-<6hex>.lock.json`（`--out` 仅允许落在安全 `<targetDir>/.scratch/` 或安全非受保护 `/tmp`；`--dry-run` 零写盘）。
+   - **`--plan` 严格 JSON 输入 Schema**：顶层仅允许可选 `project`（非空字符串）、可选 `handoff`（非空字符串或 `{ path }`）与必填非空 `items[]`；每条 item 仅允许可选 `id`（默认按序 `C1`…）、可选 `title`（或兼容别名 `summary`）、可选 `temporality`（默认 `现状核实`）、必填非空 `targets[]`、必填非空 `evidences[]`、可选 `handoff_todos[]` 与可选 `approved_removals[]`。凡出现未知键、非法标量/嵌套元素类型、缺失/空/非数组 `evidences`，或任一 `targets[]`/`handoff` 逃逸出 `targetDir`，`freeze` 一律以结构化 JSON 错误 `INVALID_PLAN`（退出码 `1`）拒收（示例见下方 JSON）。
+   - **机锁本地完整性校验与 `verify` 核验**：`.lock.json` 为每份目标快照及 `handoff_snapshot` 写入 `snapshot_seal`、为每条 item 写入 `item_seal`、并在顶层写入集合 `lock_seal`（本地无密钥 SHA-256 完整性校验，用于拦截手工误改、字段缺失与结构损坏，非外部密钥签名）；锁单遭误改或损坏时，`verify --lock` 返回结构化 JSON 错误 `INPUT_INVALID`（退出码 `1`）；写后 `verify --after` 兼容单 SHA（`<path>@<post>`）与双 SHA（`<path>@<pre>-><post>`）两种 `--expect` 规格，并在提供显式 `pre->post` 时强制核对 `pre_sha` 一致性，同时自动解析 `handoff.md` 的 `delta_lines`/`delta_bytes`。
    - 同时输出 `decision_card_markdown`：**每条 `<= 5` 行直白中文、零哈希噪声**（仅呈变更结论、目标文档、依据摘要与关联待办）。用户直接在对话批复（如「全部批准」「跳过 C2」「仅批 C1,C3」），调用 `verify --lock <file> [--approve <C1,C2>] [--skip <C3>]` 执行同等 5 条件 Fail-Closed 门禁。
+
+```json
+{
+  "project": "demo",
+  "handoff": "docs/handoff.md",
+  "items": [
+    {
+      "id": "C1",
+      "title": "同步 2026-12-24 现行接口结论",
+      "temporality": "现状核实",
+      "targets": ["README.md"],
+      "evidences": ["git:code-repo@HEAD", "src/api.mjs"],
+      "handoff_todos": ["同步接口文档"],
+      "approved_removals": ["--legacy-flag"]
+    }
+  ]
+}
+```
 3. **兼容通道 · 可批注 `.md` 提案单（`--proposal`）与小体量对话确认**：
    - 保留完整可批注 `.md` 提案通道（适用用户显式要求文件批注、或续跑既有 `.scratch/P-*.md` / v3 遗留提案）。`parseProposal` 自动剥离 BOM，兼容 v4 简洁骨架及 v3 带括号字段名（如 `Handoff 快照（\`handoff_snapshot\`）`、`拟写目标（\`target_snapshots\`）`、`关键依据（\`evidence_snapshots\`）`）与第 2 节 `### 1. \`<path>\`` 标题格式。
    - 显式直改仍强制执行写前与写后 `verify`、受保护隔离墙、先母本后 Handoff 落盘序与两击停损。
@@ -69,9 +89,9 @@ node scripts/doc-tool.mjs verify [targetDir] [--lock <file>] [--approve <C1,C2>]
   - **`verify` 3 态**：`passed`（`0`，写前门禁或写后全量验证通过）；`partial_pass`（`2`，`--after` 核心门禁通过但联动 `check` 返回 `partial_pass`）；`failed`（`1`，门禁失败、硬错、漂移、越权写或反丢校验失败）。
   - **严格 CLI 解析**：`doc-tool.mjs` 与 `vault-tool.mjs` 共用 `parseStrictCli`，`-h`/`--help` 与 `-v`/`--version` 返回 `0`，未知子命令、未知参数、参数吞并或非法整数统一返回 **`64`**。
 - **受保护规则与凭据零读边界（词法 + 64 跳 `resolveDeepPath` 双检，打开前即拒读）**：
-  - 9 类项目规则：文件 `AGENTS.md`、`AGENTS.override.md`、`CLAUDE.md`、`CLAUDE.local.md`、`GEMINI.md`、`.cursorrules`、`copilot-instructions.md`（大小写不敏感），及目录 `.agents/`、`.agent/`、`.claude/`、`.codex/`、`.gemini/`、`.opencode/`、`.cursor/`、`.windsurf/`、`.github/instructions/`。
-  - 四端全局规则根：`~/.claude`（含 `$CLAUDE_CONFIG_DIR`）、`~/.codex`（含 `$CODEX_HOME`）、`~/.gemini`、`~/.config/opencode`（含 `$XDG_CONFIG_HOME/opencode`）；空白环境变量自动忽略、不回退当前目录，POSIX 小写前缀比对免疫 APFS 大小写绕过。
-  - 凭据与密钥文件（0 字节读取，`snapshot` 返回 `protected_rule_refused: true`）：`.env` 与 `.env.*`（豁免 `.env.example` / `.env.sample` / `.env.template`）、`opencode.json` / `opencode.jsonc`、`.npmrc`、`.pypirc`、`credentials.json`、`secrets.json` / `secrets.yaml` / `secrets.yml`、`*.pem` / `*.key` / `*.p12` / `*.pfx` 及全部 `id_rsa*` / `id_ed25519*` / `id_ecdsa*` / `id_dsa*`（含 `_prod`/`_work`/`.pub`/`.bak` 等后缀变体）。
+  - 9 类项目规则与定制配置：文件 `AGENTS.md`、`AGENTS.override.md`、`CLAUDE.md`、`CLAUDE.local.md`、`GEMINI.md`、`.cursorrules`、`copilot-instructions.md`、`hooks.json`、`plugin.json`（大小写不敏感），及目录 `.agents/`、`.agent/`、`_agents/`、`_agent/`、`.claude/`、`.codex/`、`.gemini/`、`.opencode/`、`.cursor/`、`.windsurf/`、`.github/instructions/`（含 Antigravity 下划线工作区目录）。
+  - 四端全局规则根：`~/.claude`（含 `$CLAUDE_CONFIG_DIR`）、`~/.codex`（含 `$CODEX_HOME`）、`~/.gemini`（含可选 `$GEMINI_CLI_HOME`）、`~/.config/opencode`（含 `$XDG_CONFIG_HOME/opencode`）；空白环境变量自动忽略、不回退当前目录，POSIX 小写前缀比对免疫 APFS 大小写绕过。
+  - 凭据与密钥文件（0 字节读取，`snapshot` 返回 `protected_rule_refused: true`）：`.env` 与 `.env.*`（豁免 `.env.example` / `.env.sample` / `.env.template`）、`opencode.json` / `opencode.jsonc`、`mcp_config.json` / `.mcp.json`、`.npmrc`、`.pypirc`、`credentials.json`、`secrets.json` / `secrets.yaml` / `secrets.yml`、`*.pem` / `*.key` / `*.p12` / `*.pfx` 及全部 `id_rsa*` / `id_ed25519*` / `id_ecdsa*` / `id_dsa*`（含 `_prod`/`_work`/`.pub`/`.bak` 等后缀变体）。
 - **两击停损**：Step 3 `check` 报错时至多定向修 2 轮（每轮修前复验目标未外部漂移）；第 2 轮仍不通过即停手，严禁核销 Handoff，如实交付三视图报告。
 
 ## 四、29 项诊断码全表（15 Errors + 5 Blocked + 9 Advisory）

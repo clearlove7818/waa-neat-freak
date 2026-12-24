@@ -1,5 +1,5 @@
 /**
- * waa-neat-freak v5.0.0 — Deterministic 3-Layer Role Classifier
+ * waa-neat-freak v5.0.1 — Deterministic 3-Layer Role Classifier
  * Ported from verified v3.0.0 194-case classifier with BOM, YAML frontmatter,
  * explicit role:/doc_role: keys, and fullwidth slash normalization.
  * Node.js >= 18 ESM, standard library only.

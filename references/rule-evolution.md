@@ -31,7 +31,7 @@
 
 ## 三、`scripts/vault-tool.mjs` 命令与确定性契约
 
-指针默认位于 `~/.config/waa-neat-freak/rule_vault_root`（可通过 `WAA_NEAT_FREAK_CONFIG_DIR` 覆盖配置目录，或以 `--vault <dir>` 仅覆盖当次调用而不改指针）。脚本经 `assertSafeVaultLayout`（词法 + 64 跳深解析 + 子目录/指针软链禁令）拒绝任何落入 `.git`、受保护规则目录或符号链接子目录的库路径与指针路径。所有 CLI 语法错误（未知子命令、未知 `--flag`、参数吞并、缺值）统一返回退出码 **`64`**，`-v`/`--version` 输出 `5.0.0` 并返回 `0`。
+指针默认位于 `~/.config/waa-neat-freak/rule_vault_root`（可通过 `WAA_NEAT_FREAK_CONFIG_DIR` 覆盖配置目录，或以 `--vault <dir>` 仅覆盖当次调用而不改指针）。脚本经 `assertSafeVaultLayout`（词法 + 64 跳深解析 + 子目录/指针软链禁令）拒绝任何落入 `.git`、受保护规则目录或符号链接子目录的库路径与指针路径。所有 CLI 语法错误（未知子命令、未知 `--flag`、参数吞并、缺值）统一返回退出码 **`64`**，`-v`/`--version` 输出 `5.0.1` 并返回 `0`。
 
 ```bash
 node scripts/vault-tool.mjs --version
@@ -51,9 +51,9 @@ node scripts/vault-tool.mjs close --input <jsonFile|-> [--vault <dir>] [--dry-ru
 - **硬脱敏闸门（`REDACTION_VIOLATION`）**：扫描全部字符串字段；命中以下 5 类即拒绝写盘（退出码 `1`，仅报字段与规则名，不回显原密文）：
   1. 本机绝对家目录路径（macOS 含数据卷前缀、Linux、WSL 及 Windows 正反斜杠用户目录绝对路径，须改写为 `~/` 或相对路径）；
   2. 密钥 token（OpenAI/Anthropic/Stripe `sk-*`/`rk_*`、GitHub `gh*`/`github_pat_*`、GitLab `glpat-*`、Slack `xox*-*`、AWS `AKIA*`/`ASIA*`、Google `AIza*`、JWT `eyJ*.*.*`）；
-  3. `Bearer` 认证头；
+  3. `Bearer` 认证头与内嵌凭据 URI（如 `postgres://user:pass...`）；
   4. 私钥块（`-----BEGIN ... PRIVATE KEY-----`）；
-  5. `.env` 密钥赋值（`*_API_KEY`/`*_SECRET`/`*_TOKEN`/`*_PASSWORD`）。
+  5. 凭据赋值（`.env` 风格 `*_API_KEY`/`*_SECRET`/`*_TOKEN`/`*_PASSWORD` 及 camelCase / 连字符 / 缩写形式，如 `apiKey`、`adminPass`、`DB_PASS`、`api-key`）。
 - **并发锁、确定性幂等与坏卡容错**：落盘过程受 `.vault.lock` 文件锁与 `fsync` 独占原子写保护；v5.0 `content_hash` 纳入规范化 `project`（`sha256:<24hex>`），同时兼容匹配既有 v3/v4 卡的 9 元组哈希及 v3 64-hex `fact_hash`/`content_hash` 前缀：
   - 同 `idempotency_key` + 同 `project` + 同内容指纹 → `exact_retry`（`0`）；同键异容或异 `project` → `key_conflict`（`1`）；异键同 `fact_hash` 且 `related_root == "无"` → `duplicate_fact_candidate`（`2`）；其余原子写 `.tmp-R-*`、回读校验头与双哈希后非覆盖更名入 `01-待聚合素材/`（`persisted`，`0`）。
   - 既有坏卡、重复 `card_id` 或非法 `target_layer`（含 `toString`/`__proto__` 原型链防崩溃）记入 `malformed_cards[]` 警告，**绝不锁库阻断**正常存卡；若 `02-已吸收归档/` 存在但遇 `EACCES` 不可读，则安全降级为 `draft_not_persisted`（`reason: "archived_dir_unreadable"`），绝不绕过跨目录查重。
@@ -61,7 +61,7 @@ node scripts/vault-tool.mjs close --input <jsonFile|-> [--vault <dir>] [--dry-ru
 
 ### 3. 复盘决策包（`status`）、显式只读规则体检（`--audit-rules`）与原子结案（`close`）
 - **状态与三级分流（`status`）**：运行 `status --json` 返回各 `target_layer` 的 `root_event_count`、`distinct_known_projects`、`triage_summary`（三级毕业分流）、`interrupted_moves[]`、`malformed_cards[]` 与 `orphan_temps[]`；传入 `--include-card` 时在每条待聚合卡附加 `content_hash`、`fact_hash`、`idempotency_key` 与正文摘要。
-- **档位 3 显式只读规则体检（`--audit-rules`）**：默认 `status` **零读取**任何用户规则文件；仅在显式传入 `--audit-rules`（配合可重复 `--rule-file <path>` 或可选 `--rule-root <dir>`）时执行 **100% 只读体检（永久 0 写盘）**：读取前先拒绝全部凭据文件（`.env*`/`id_rsa*`/`opencode.json`/`*.key`/`*.pem`/`credentials.json`/`secrets.*`/`.npmrc`/`.pypirc`），逐份核对宿主预算（**`CLAUDE.md` `200` 行 / `AGENTS.md` 与 `AGENTS.override.md` `32 KiB`（`32768` 字节）/ `GEMINI.md` 及其他规则 `.md` `24 KB`（`24576` 字节）**）并以 `stat`-only 检出死路径引用（输出自动将本机家目录脱敏为 `~/`），返回 `rule_audit: { audited_files, over_budget_count, dead_path_count, refused_files }`。输出《规则进化决策包》后**永久硬暂停**。
+- **档位 3 显式只读规则体检（`--audit-rules`）**：默认 `status` **零读取**任何用户规则文件；仅在显式传入 `--audit-rules`（配合可重复 `--rule-file <path>` 或可选 `--rule-root <dir>`）时执行 **100% 只读体检（永久 0 写盘）**：读取前先拒绝全部凭据文件（`.env*`/`id_rsa*`/`opencode.json`/`mcp_config.json`/`.mcp.json`/`*.key`/`*.pem`/`credentials.json`/`secrets.*`/`.npmrc`/`.pypirc`），逐份核对宿主预算（**`CLAUDE.md` `200` 行 / `AGENTS.md` 与 `AGENTS.override.md` `32 KiB`（`32768` 字节）/ `GEMINI.md` 及其他规则 `.md` `24 KB`（`24576` 字节）**）并以 `stat`-only 检出死路径引用（输出自动将本机家目录脱敏为 `~/`），返回 `rule_audit: { audited_files, over_budget_count, dead_path_count, refused_files }`。输出《规则进化决策包》后**永久硬暂停**。
 - **预检原子结案（`close`）**：用户在技能外改完规则后回到本技能，经 `close --input - [--dry-run]` 传入 `decision`（`adopted`｜`rejected`｜`followup_archived`｜`deferred`）、`title`、`card_ids`、`target_rules`、`summary`、`diff_or_note`、`verification`、`revisit_trigger`：
   - 支持 `--dry-run` 零写盘全量预检（返回 `status: "dry_run_ready"`，退出码 `0`）；
   - 写前加 `.vault.lock` 锁并执行全量预检：拦截终态倒转（卡片已归档或已绑定不同终态 `RE-*` 时报 `CARD_ALREADY_CLOSED`，退出码 `1`）、拦截无哈希旧 `RE-*` 标题/决定冲突（`DECISION_KEY_CONFLICT`），并在写 `RE-*` 与移任何一张卡**之前**检查全部目录可写性（`VAULT_UNAVAILABLE`）与 `02/` 目标文件名碰撞（`MOVE_CONFLICT`），避免半写脏态；

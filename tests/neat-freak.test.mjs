@@ -103,6 +103,7 @@ function buildIsolatedEnv(isoRoot, envExtra = {}) {
   const env = { ...process.env };
   delete env.CODEX_HOME;
   delete env.CLAUDE_CONFIG_DIR;
+  delete env.GEMINI_CLI_HOME;
   delete env.WAA_NEAT_FREAK_CONFIG_DIR;
   delete env.USERPROFILE;
   const isoHome = path.join(isoRoot, 'home');
@@ -202,7 +203,7 @@ function makeContractDoc(headerLines) {
 // T1: Protected Rules (9 Paths + Env Roots) & Credentials Zero-Read Guard
 // ============================================================================
 test('T1: 9 project rule paths, symlinked rule parents, env global roots & credentials are zero-read', () => {
-  assert.equal(TOOL_VERSION, '5.0.0');
+  assert.equal(TOOL_VERSION, '5.0.1');
   const tmp = makeTmpDir();
   try {
     writeFile(tmp, 'README.md', '# Clean Doc\n\nOK.\n');
@@ -846,7 +847,7 @@ test('T10: verify pre-write 5-condition gate, shared TODO gating, --after 3 view
 // T11: vault-tool.mjs Full Lifecycle (Init, Hard Redaction, Idempotency, Fault-Tolerance, Status, Close)
 // ============================================================================
 test('T11: vault-tool.mjs init, hard redaction, cross-session idempotency, malformed tolerance & atomic close', () => {
-  assert.equal(VAULT_TOOL_VERSION, '5.0.0');
+  assert.equal(VAULT_TOOL_VERSION, '5.0.1');
   assert.ok(renderTemplate('card').includes('格式: "规则素材卡/1"'));
   assert.ok(renderTemplate('evolution').includes('格式: "规则演进/1"'));
   assert.throws(() => renderTemplate('unknown-kind'), /Unknown template kind/);
@@ -1015,7 +1016,7 @@ test('T11: vault-tool.mjs init, hard redaction, cross-session idempotency, malfo
     assert.ok(cliTpl.stdout.includes('格式: "规则素材卡/1"'));
     const cliVer = runCli(VAULT_TOOL, ['--version']);
     assert.equal(cliVer.status, 0);
-    assert.equal(cliVer.stdout.trim(), '5.0.0');
+    assert.equal(cliVer.stdout.trim(), '5.0.1');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -1024,7 +1025,7 @@ test('T11: vault-tool.mjs init, hard redaction, cross-session idempotency, malfo
 // ============================================================================
 // T12: Repository Self-Consistency Gate (15 Files, 0 /Users/, 29 Codes Doc Parity, Map-Tree Self-Check)
 // ============================================================================
-test('T12: waa-neat-freak v5.0.0 repo has exact 15 files, 0 /Users/ leaks, 29-code doc parity & map_tree self-check', () => {
+test('T12: waa-neat-freak v5.0.1 repo has exact 15 files, 0 /Users/ leaks, 29-code doc parity & map_tree self-check', () => {
   const expectedFiles = [
     'LICENSE',
     'README.md',
@@ -1068,7 +1069,7 @@ test('T12: waa-neat-freak v5.0.0 repo has exact 15 files, 0 /Users/ leaks, 29-co
   assert.ok(skillMd.includes('disable-model-invocation: true'));
   assert.ok(skillMd.includes('MANUAL-ONLY.'));
   assert.ok(skillMd.includes('UPGRADE.md'));
-  assert.ok(skillMd.includes('version: "5.0.0"'));
+  assert.ok(skillMd.includes('version: "5.0.1"'));
 
   const openaiYaml = fs.readFileSync(path.join(REPO_ROOT, 'agents', 'openai.yaml'), 'utf8');
   assert.ok(openaiYaml.includes('allow_implicit_invocation: false'));
@@ -2558,10 +2559,10 @@ test('T19: strict CLI exits 64 on unknown/swallowed/prototype args (0 stray dirs
     // 1) --version on both tools
     const docVer = runCli(DOC_TOOL, ['--version']);
     assert.equal(docVer.status, 0);
-    assert.equal(docVer.stdout.trim(), '5.0.0');
+    assert.equal(docVer.stdout.trim(), '5.0.1');
     const vaultVer = runCli(VAULT_TOOL, ['--version']);
     assert.equal(vaultVer.status, 0);
-    assert.equal(vaultVer.stdout.trim(), '5.0.0');
+    assert.equal(vaultVer.stdout.trim(), '5.0.1');
 
     // 2) Unknown flags, flag-swallowing, prototype commands -> exit 64 & 0 stray dirs
     const badCliCases = [
@@ -3048,6 +3049,685 @@ test('T21: blocks freeze .scratch symlink escapes, fixes verify --after drift/tr
     assert.equal(f11Cap.exitCode, 0, JSON.stringify(f11Cap));
     assert.equal(checkRedaction({ trigger_fact: 'DB_PASS=FAKE_TEST_PASS_1234567890' }).ok, false);
     assert.equal(checkRedaction({ trigger_fact: 'adminPass: "FAKE_TEST_PASS_1234567890"' }).ok, false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// T22: v5.0.1 Agy live-run hardening
+// ============================================================================
+test('T22: v5.0.1 Agy live-run hardening', () => {
+  const tmp = makeTmpDir('waa-neat-t22-');
+  const withChmodMany = (targets, mode, fn) => {
+    if (!CAN_ENFORCE_CHMOD) {
+      return fn();
+    }
+    const saved = targets.map((p) => ({ p, origMode: fs.statSync(p).mode & 0o777 }));
+    for (const { p } of saved) {
+      fs.chmodSync(p, mode);
+    }
+    try {
+      return fn();
+    } finally {
+      for (let i = saved.length - 1; i >= 0; i--) {
+        try {
+          fs.chmodSync(saved[i].p, saved[i].origMode || 0o755);
+        } catch {
+          // ignore cleanup error
+        }
+      }
+    }
+  };
+
+  try {
+    // ------------------------------------------------------------------
+    // Gap 1: freeze --plan strict schema validation & CLI --help parity
+    // ------------------------------------------------------------------
+    const helpRes = runCli(DOC_TOOL, ['--help']);
+    assert.equal(helpRes.status, 0, helpRes.stderr);
+    for (const key of ['--plan', 'evidences', 'targets', 'handoff_todos', 'approved_removals']) {
+      assert.ok(helpRes.stdout.includes(key), `doc-tool.mjs --help must document ${key}`);
+    }
+
+    const g1Ws = path.join(tmp, 'gap1-ws');
+    writeFile(g1Ws, 'a.md', '# A\ncontent\n');
+    writeFile(g1Ws, 'handoff.md', '# Handoff\n## 待办\n- [ ] T1\n');
+
+    const invalidPlans = [
+      ['singular evidence', { project: 'g1', items: [{ id: 'C1', title: 't', targets: ['a.md'], evidence: ['口述依据'] }] }],
+      ['string evidences', { project: 'g1', items: [{ id: 'C1', title: 't', targets: ['a.md'], evidences: '口述依据' }] }],
+      ['empty evidences', { project: 'g1', items: [{ id: 'C1', title: 't', targets: ['a.md'], evidences: [] }] }],
+      ['unknown top-level key', { project: 'g1', extra: 1, items: [{ id: 'C1', title: 't', targets: ['a.md'], evidences: ['口述依据'] }] }],
+      ['unknown item key', { project: 'g1', items: [{ id: 'C1', title: 't', targets: ['a.md'], evidences: ['口述依据'], conclusion: 'x' }] }],
+      ['invalid temporality', { project: 'g1', items: [{ id: 'C1', title: 't', temporality: '随便', targets: ['a.md'], evidences: ['口述依据'] }] }],
+      ['non-array handoff_todos', { project: 'g1', items: [{ id: 'C1', title: 't', targets: ['a.md'], evidences: ['口述依据'], handoff_todos: 'T1' }] }],
+      ['invalid handoff', { project: 'g1', handoff: 123, items: [{ id: 'C1', title: 't', targets: ['a.md'], evidences: ['口述依据'] }] }],
+    ];
+    for (const [label, planData] of invalidPlans) {
+      const res = runFreeze({ targetDir: g1Ws, planData });
+      assert.equal(res.exitCode, 1, `Expected exitCode 1 for ${label}`);
+      assert.equal(res.result.error_code, 'INVALID_PLAN', `Expected INVALID_PLAN for ${label}, got ${JSON.stringify(res.result)}`);
+    }
+
+    const validPlanOk = runFreeze({
+      targetDir: g1Ws,
+      planData: {
+        project: 'g1-ok',
+        handoff: 'handoff.md',
+        items: [
+          {
+            id: 'C1',
+            title: 'valid strict schema plan',
+            temporality: '现状核实',
+            targets: ['a.md'],
+            evidences: ['口述依据'],
+            handoff_todos: ['T1'],
+            approved_removals: [],
+          },
+        ],
+      },
+    });
+    assert.equal(validPlanOk.exitCode, 0, JSON.stringify(validPlanOk.result));
+    assert.equal(fs.existsSync(validPlanOk.result.lock_path), true);
+
+    const validHistDry = runFreeze({
+      targetDir: g1Ws,
+      dryRun: true,
+      planData: {
+        project: 'g1-hist',
+        items: [
+          {
+            id: 'C1',
+            title: 'valid historical snapshot',
+            temporality: '固定历史快照',
+            targets: ['a.md'],
+            evidences: ['口述依据'],
+          },
+        ],
+      },
+    });
+    assert.equal(validHistDry.exitCode, 0, JSON.stringify(validHistDry.result));
+
+    // ------------------------------------------------------------------
+    // Gap 2A: Target containment & external --code-repo evidence + handoff delta_lines
+    // ------------------------------------------------------------------
+    const g2Root = path.join(tmp, 'gap2-containment');
+    const g2Ws = path.join(g2Root, 'ws');
+    const g2CodeRepo = path.join(g2Root, 'code-repo');
+    const outsideMd = writeFile(g2Root, 'outside.md', '# Outside\nsecret outside file\n');
+    const g2InDoc = writeFile(g2Ws, 'docs/in.md', '# In\nRun `node scripts/demo.mjs --flag` and keep `KEEP_ME`.\n');
+    const g2Handoff = writeFile(g2Ws, 'handoff.md', '# Handoff\n## 待办\n- [ ] T1\n');
+    const g2ExtEv = writeFile(g2CodeRepo, 'src/truth.js', 'export const truth = 1;\n');
+    const g2SymOut = path.join(g2Ws, 'docs', 'sym-out.md');
+    fs.symlinkSync('../../outside.md', g2SymOut);
+
+    const [outSnap, inSnap, hSnap] = runSnapshot([outsideMd, g2InDoc, g2Handoff]).result.files;
+    assert.equal(outSnap.readable, true);
+    assert.equal(fs.existsSync(g2ExtEv), true);
+
+    for (const escTarget of ['../outside.md', 'docs/sym-out.md']) {
+      const frzEsc = runFreeze({
+        targetDir: g2Ws,
+        planData: {
+          project: 'g2-esc',
+          items: [{ id: 'C1', title: 'escape target', targets: [escTarget], evidences: ['口述依据'] }],
+        },
+      });
+      assert.equal(frzEsc.exitCode, 1, `runFreeze must reject ${escTarget}`);
+      assert.equal(frzEsc.result.error_code, 'INVALID_PLAN', `Expected INVALID_PLAN for ${escTarget}`);
+
+      const preDirect = runVerify({ targetDir: g2Ws, expect: [`${escTarget}@${outSnap.sha256_12}`] });
+      assert.equal(preDirect.exitCode, 1, `pre-write runVerify direct must reject ${escTarget}`);
+      assert.equal(preDirect.result.expect_checks[0].out_of_bounds, true);
+
+      const afterDirect = runVerify({
+        targetDir: g2Ws,
+        after: true,
+        expect: [`${escTarget}@${outSnap.sha256_12}->${outSnap.sha256_12}`],
+      });
+      assert.equal(afterDirect.exitCode, 1, `runVerify --after direct must reject ${escTarget}`);
+      assert.equal(afterDirect.result.expect_checks[0].out_of_bounds, true);
+    }
+
+    const escProp = writeFile(
+      g2Ws,
+      '过程文件/esc-proposal.md',
+      [
+        '# 越界目标提案',
+        '## 一、拟落盘结论与依据',
+        '- [x] **[C1]** 相对路径越界',
+        `  - 拟写目标：\`../outside.md@${outSnap.sha256_12}\``,
+        '  - 关键依据：口述依据',
+        '- [x] **[C2]** 树内软链越界',
+        `  - 拟写目标：\`docs/sym-out.md@${outSnap.sha256_12}\``,
+        '  - 关键依据：口述依据',
+        '## 二、目标文档改动清单',
+        '- [x] `../outside.md` (来自 [C1])',
+        '- [x] `docs/sym-out.md` (来自 [C2])',
+      ].join('\n'),
+    );
+    const escPropPre = runVerify({ targetDir: g2Ws, proposal: escProp });
+    assert.equal(escPropPre.exitCode, 1);
+    assert.equal(escPropPre.result.executable_items.length, 0);
+    assert.equal(escPropPre.result.skipped_items.length, 2);
+
+    const escPropAfter = runVerify({
+      targetDir: g2Ws,
+      proposal: escProp,
+      after: true,
+      expect: [
+        `../outside.md@${outSnap.sha256_12}->${outSnap.sha256_12}`,
+        `docs/sym-out.md@${outSnap.sha256_12}->${outSnap.sha256_12}`,
+      ],
+    });
+    assert.equal(escPropAfter.exitCode, 1);
+
+    // Positive control: external --code-repo evidence passes freeze, pre-write & --after + handoff_snapshot delta_lines
+    const extFreeze = runFreeze({
+      targetDir: g2Ws,
+      codeRepo: g2CodeRepo,
+      planData: {
+        project: 'g2-ext-ok',
+        handoff: 'handoff.md',
+        items: [
+          {
+            id: 'C1',
+            title: 'valid target with external code-repo evidence',
+            targets: ['docs/in.md'],
+            evidences: ['src/truth.js'],
+            handoff_todos: ['T1'],
+          },
+        ],
+      },
+    });
+    assert.equal(extFreeze.exitCode, 0, JSON.stringify(extFreeze.result));
+    assert.equal(extFreeze.result.lock.handoff_snapshot.pre_lines, hSnap.lines);
+    assert.equal(extFreeze.result.lock.handoff_snapshot.pre_bytes, hSnap.bytes);
+    assert.equal(typeof extFreeze.result.lock.handoff_snapshot.snapshot_seal, 'string');
+
+    const extPre = runVerify({ targetDir: g2Ws, codeRepo: g2CodeRepo, lock: extFreeze.result.lock_path });
+    assert.equal(extPre.exitCode, 0, JSON.stringify(extPre.result));
+    assert.deepEqual(extPre.result.executable_items.map((x) => x.id), ['C1']);
+
+    writeFile(g2Ws, 'docs/in.md', '# In\nRun `node scripts/demo.mjs --flag` and keep `KEEP_ME`.\nAdded note.\n');
+    writeFile(g2Ws, 'handoff.md', '# Handoff\n## 待办\n- [x] T1\n- 已核销记录行一\n- 已核销记录行二\n');
+    const [postInSnap, postHSnap] = runSnapshot([g2InDoc, g2Handoff]).result.files;
+
+    // Omit :pre_lines:pre_bytes from --expect to prove lock.handoff_snapshot auto-computes delta_lines/delta_bytes
+    const extAfter = runVerify({
+      targetDir: g2Ws,
+      codeRepo: g2CodeRepo,
+      lock: extFreeze.result.lock_path,
+      after: true,
+      expect: [
+        `docs/in.md@${inSnap.sha256_12}->${postInSnap.sha256_12}`,
+        `handoff.md@${hSnap.sha256_12}->${postHSnap.sha256_12}`,
+      ],
+    });
+    assert.equal(extAfter.exitCode, 0, JSON.stringify(extAfter.result));
+    assert.equal(extAfter.result.verdict, 'passed');
+    const hDelta = extAfter.result.deltas.find((d) => d.path === 'handoff.md');
+    const hView2 = extAfter.result.views.view2_files.find((f) => f.path === 'handoff.md');
+    assert.equal(Number.isInteger(hDelta.delta_lines), true);
+    assert.equal(Number.isInteger(hDelta.delta_bytes), true);
+    assert.equal(hDelta.delta_lines, postHSnap.lines - hSnap.lines);
+    assert.equal(hDelta.delta_bytes, postHSnap.bytes - hSnap.bytes);
+    assert.equal(hDelta.delta_lines, 2);
+    assert.equal(hView2.delta_lines, postHSnap.lines - hSnap.lines);
+    assert.equal(hView2.delta_bytes, postHSnap.bytes - hSnap.bytes);
+    assert.equal(extAfter.result.views.view3_handoff_todos.find((t) => t.todo === 'T1').status, 'closed');
+
+    // ------------------------------------------------------------------
+    // Gap 2B: Tampered .lock.json & mismatched .md --proposal pre_sha
+    // ------------------------------------------------------------------
+    const g2TamperWs = path.join(tmp, 'gap2-tamper');
+    const tDocA = writeFile(g2TamperWs, 'a.md', '# A\nKeep `scripts/keep-me.mjs` active.\n');
+    const tHandoff = writeFile(g2TamperWs, 'handoff.md', '# Handoff\n## 待办\n- [ ] T1\n');
+    const tFreeze = runFreeze({
+      targetDir: g2TamperWs,
+      planData: {
+        project: 'g2-tamper',
+        handoff: 'handoff.md',
+        items: [{ id: 'C1', title: 'edit a', targets: ['a.md'], evidences: ['口述依据'], handoff_todos: ['T1'] }],
+      },
+    });
+    assert.equal(tFreeze.exitCode, 0);
+    const origLock = JSON.parse(fs.readFileSync(tFreeze.result.lock_path, 'utf8'));
+    assert.ok(origLock.items[0].targets[0].pre_literals.includes('scripts/keep-me.mjs'));
+    assert.ok(origLock.items[0].targets[0].snapshot_seal.length >= 16);
+    const tPreSha = origLock.items[0].targets[0].pre_sha;
+
+    const writeTamperedLock = (name, mutator) => {
+      const cloned = JSON.parse(JSON.stringify(origLock));
+      mutator(cloned);
+      return writeFile(g2TamperWs, `.scratch/${name}.lock.json`, `${JSON.stringify(cloned, null, 2)}\n`);
+    };
+
+    const emptyLitLock = writeTamperedLock('empty-lit', (l) => {
+      l.items[0].targets[0].pre_literals = [];
+    });
+    const strippedSealLock = writeTamperedLock('no-seal', (l) => {
+      delete l.items[0].targets[0].snapshot_seal;
+    });
+    const strippedHandoffSealLock = writeTamperedLock('no-handoff-seal', (l) => {
+      delete l.handoff_snapshot.snapshot_seal;
+    });
+    const typeCorruptLock = writeTamperedLock('type-corrupt', (l) => {
+      l.items[0].targets[0].pre_literals = [123];
+    });
+    const emptyPreShaLock = writeTamperedLock('empty-presha', (l) => {
+      l.items[0].targets[0].pre_sha = '';
+    });
+    const mutatedPreShaLock = writeTamperedLock('mutated-presha', (l) => {
+      l.items[0].targets[0].pre_sha = '000000000000';
+    });
+
+    // Pre-write tamper checks before modifying a.md
+    for (const [label, lPath] of [
+      ['pre-write emptied pre_literals', emptyLitLock],
+      ['pre-write stripped target snapshot_seal', strippedSealLock],
+      ['pre-write stripped handoff snapshot_seal', strippedHandoffSealLock],
+      ['pre-write empty pre_sha', emptyPreShaLock],
+      ['pre-write mutated pre_sha', mutatedPreShaLock],
+    ]) {
+      const r = runVerify({ targetDir: g2TamperWs, lock: lPath });
+      assert.equal(r.exitCode, 1, `${label} must fail`);
+      assert.equal(r.result.error_code, 'INPUT_INVALID', `${label} must return INPUT_INVALID`);
+    }
+
+    // Drop the hard literal on disk: original lock catches UNDECLARED_LITERAL_LOSS, tampered locks all fail INPUT_INVALID
+    writeFile(g2TamperWs, 'a.md', '# A\nLiteral dropped without approval.\n');
+    const [tPostLostSnap] = runSnapshot([tDocA]).result.files;
+    const legitLoss = runVerify({
+      targetDir: g2TamperWs,
+      lock: tFreeze.result.lock_path,
+      after: true,
+      expect: [`a.md@${tPreSha}->${tPostLostSnap.sha256_12}`],
+    });
+    assert.equal(legitLoss.exitCode, 1);
+    assert.ok(legitLoss.result.views.view1_items[0].reasons.includes('UNDECLARED_LITERAL_LOSS'));
+
+    for (const [label, lPath] of [
+      ['--after emptied pre_literals', emptyLitLock],
+      ['--after stripped target snapshot_seal', strippedSealLock],
+      ['--after stripped handoff snapshot_seal', strippedHandoffSealLock],
+      ['--after empty pre_sha', emptyPreShaLock],
+      ['--after mutated pre_sha', mutatedPreShaLock],
+    ]) {
+      const r = runVerify({
+        targetDir: g2TamperWs,
+        lock: lPath,
+        after: true,
+        expect: [`a.md@${tPreSha}->${tPostLostSnap.sha256_12}`],
+      });
+      assert.equal(r.exitCode, 1, `${label} must fail`);
+      assert.equal(r.result.error_code, 'INPUT_INVALID', `${label} must return INPUT_INVALID`);
+    }
+
+    // Real CLI subprocess proof for type-corrupted pre_literals: [123] (valid JSON, zero TypeError stack trace)
+    const cliCorrupt = runCli(DOC_TOOL, [
+      'verify',
+      g2TamperWs,
+      '--lock',
+      typeCorruptLock,
+      '--expect',
+      `a.md@${tPreSha}->${tPostLostSnap.sha256_12}`,
+      '--after',
+      '--json',
+    ]);
+    assert.equal(cliCorrupt.status, 1);
+    const cliCorruptJson = JSON.parse(cliCorrupt.stdout);
+    assert.equal(cliCorruptJson.error_code, 'INPUT_INVALID');
+    const combinedCliOut = `${cliCorrupt.stdout}\n${cliCorrupt.stderr}`;
+    assert.equal(combinedCliOut.includes('TypeError'), false, `Unexpected TypeError in CLI output: ${combinedCliOut}`);
+    assert.equal(/\n\s+at\s+/.test(combinedCliOut), false, `Unexpected stack trace in CLI output: ${combinedCliOut}`);
+
+    // Mismatched pre_sha in a .md --proposal (both item target and Handoff 快照) rejected in runVerify --after
+    const mdPropWs = path.join(tmp, 'gap2-md-prop');
+    const mpA = writeFile(mdPropWs, 'a.md', '# A\ninitial\n');
+    const mpH = writeFile(mdPropWs, 'handoff.md', '# Handoff\n## 待办\n- [ ] T1\n');
+    const [mpPreA, mpPreH] = runSnapshot([mpA, mpH]).result.files;
+
+    const buildMdProp = (name, itemPreSha, handoffPreSha) =>
+      writeFile(
+        mdPropWs,
+        `过程文件/${name}.md`,
+        [
+          '# 活文档对齐提案',
+          `> **Handoff 快照**：\`handoff.md@${handoffPreSha}\``,
+          '## 一、拟落盘结论与依据',
+          '- [x] **[C1]** 更新 A',
+          `  - 拟写目标：\`a.md@${itemPreSha}\``,
+          '  - 关键依据：口述依据',
+          '  - 关联 Handoff 待办：T1',
+          '## 二、目标文档改动清单',
+          '- [x] `a.md`：更新 (来自 [C1])',
+        ].join('\n'),
+      );
+
+    const validMdProp = buildMdProp('valid-prop', mpPreA.sha256_12, mpPreH.sha256_12);
+    const badTargetMdProp = buildMdProp('bad-target-prop', 'deadbeef1234', mpPreH.sha256_12);
+    const badHandoffMdProp = buildMdProp('bad-handoff-prop', mpPreA.sha256_12, 'deadbeef1234');
+
+    writeFile(mdPropWs, 'a.md', '# A\nupdated\n');
+    writeFile(mdPropWs, 'handoff.md', '# Handoff\n## 待办\n- [x] T1\n');
+    const [mpPostA, mpPostH] = runSnapshot([mpA, mpH]).result.files;
+    const mpExpect = [
+      `a.md@${mpPreA.sha256_12}->${mpPostA.sha256_12}`,
+      `handoff.md@${mpPreH.sha256_12}->${mpPostH.sha256_12}`,
+    ];
+
+    const mpOk = runVerify({ targetDir: mdPropWs, proposal: validMdProp, after: true, expect: mpExpect });
+    assert.equal(mpOk.exitCode, 0, JSON.stringify(mpOk.result));
+
+    const mpBadTarget = runVerify({ targetDir: mdPropWs, proposal: badTargetMdProp, after: true, expect: mpExpect });
+    assert.equal(mpBadTarget.exitCode, 1);
+    assert.ok(mpBadTarget.result.views.view1_items[0].reasons.includes('TARGET_MISMATCH'));
+
+    const mpBadHandoff = runVerify({ targetDir: mdPropWs, proposal: badHandoffMdProp, after: true, expect: mpExpect });
+    assert.equal(mpBadHandoff.exitCode, 1);
+    assert.equal(mpBadHandoff.result.error_code, 'HANDOFF_DRIFTED');
+    assert.equal(mpBadHandoff.result.views.view3_handoff_todos[0].status, 'blocked');
+    assert.equal(fs.existsSync(tHandoff), true);
+
+    // ------------------------------------------------------------------
+    // Gap 3: Antigravity _agents/, _agent/, hooks.json, plugin.json,
+    //        mcp_config.json, .mcp.json & APFS mixed-case GEMINI_CLI_HOME
+    // ------------------------------------------------------------------
+    const g3Ws = path.join(tmp, 'gap3-ws');
+    const g3Clean = writeFile(g3Ws, 'README.md', '# Clean Doc\nSafe.\n');
+    const g3ProtRelPaths = [
+      '_agents/rules/r.md',
+      '_agent/skills/s/SKILL.md',
+      'hooks.json',
+      'plugin.json',
+      'mcp_config.json',
+      '.mcp.json',
+    ];
+    const g3ProtAbsPaths = g3ProtRelPaths.map((rel) => writeFile(g3Ws, rel, '{"secret":"never-read"}\n'));
+    const [rMdAbs, sMdAbs, hooksAbs, pluginAbs, mcpCfgAbs, dotMcpAbs] = g3ProtAbsPaths;
+    const g3Vault = path.join(tmp, 'gap3-vault');
+    assert.equal(runVaultInit(g3Vault).exitCode, 0);
+
+    // Falsifiable chmod 0o000 zero-read proof across inventory, check, snapshot, freeze & vault-tool --audit-rules
+    withChmodMany(g3ProtAbsPaths, 0o000, () => {
+      const inv = runInventory({ targetDir: g3Ws });
+      assert.equal(inv.exitCode, 0);
+      assert.deepEqual(inv.result.docs.map((d) => d.path), ['README.md']);
+      assert.equal(inv.result.excluded_rule_count, 6);
+
+      const chk = checkAndTrack({ targetDir: g3Ws });
+      assert.equal(chk.exitCode, 0);
+      assert.equal(chk.result.verdict, 'full_pass');
+      assert.equal(chk.result.scanned_doc_count, 1);
+      assert.equal(chk.result.excluded_rule_count, 6);
+
+      const snap = runSnapshot([...g3ProtAbsPaths, g3Clean]);
+      const byInput = Object.fromEntries(snap.result.files.map((f) => [f.input, f]));
+      for (const p of g3ProtAbsPaths) {
+        assert.equal(byInput[p].protected_rule_refused, true, `snapshot must refuse ${p}`);
+        assert.equal(byInput[p].readable, false, `snapshot must not read ${p}`);
+        assert.equal(byInput[p].sha256_12, null, `snapshot must emit null sha for ${p}`);
+        assert.equal(byInput[p].error, undefined, `snapshot must never attempt readFileSync on ${p}`);
+      }
+      assert.equal(byInput[g3Clean].protected_rule_refused, false);
+      assert.equal(byInput[g3Clean].readable, true);
+
+      for (const rel of g3ProtRelPaths) {
+        const frzTarget = runFreeze({
+          targetDir: g3Ws,
+          planData: {
+            project: 'g3-t',
+            items: [{ id: 'C1', title: 'prot target', targets: [rel], evidences: ['口述依据'] }],
+          },
+        });
+        assert.equal(frzTarget.exitCode, 1, `freeze target must refuse ${rel}`);
+        assert.equal(frzTarget.result.error_code, 'PROTECTED_RULE_TARGET');
+
+        const frzEv = runFreeze({
+          targetDir: g3Ws,
+          planData: {
+            project: 'g3-e',
+            items: [{ id: 'C1', title: 'prot ev', targets: ['README.md'], evidences: [rel] }],
+          },
+        });
+        assert.equal(frzEv.exitCode, 1, `freeze evidence must refuse ${rel}`);
+        assert.equal(frzEv.result.error_code, 'PROTECTED_RULE_TARGET');
+      }
+
+      const auditSt = runVaultStatus({
+        vault: g3Vault,
+        auditRules: true,
+        ruleFiles: [mcpCfgAbs, dotMcpAbs, hooksAbs, pluginAbs],
+      });
+      assert.equal(auditSt.exitCode, 0);
+      assert.equal(auditSt.rule_audit.audited_files.length, 0);
+      const refMap = Object.fromEntries(auditSt.rule_audit.refused_files.map((r) => [path.basename(r.path), r.reason]));
+      assert.equal(refMap['mcp_config.json'], 'credential_file_refused');
+      assert.equal(refMap['.mcp.json'], 'credential_file_refused');
+      assert.equal(refMap['hooks.json'], 'non_markdown_file');
+      assert.equal(refMap['plugin.json'], 'non_markdown_file');
+
+      const auditCli = runCli(VAULT_TOOL, [
+        'status',
+        '--vault',
+        g3Vault,
+        '--audit-rules',
+        '--rule-file',
+        mcpCfgAbs,
+        '--rule-file',
+        dotMcpAbs,
+        '--json',
+      ]);
+      assert.equal(auditCli.status, 0);
+      const auditCliJson = JSON.parse(auditCli.stdout);
+      const cliRefMap = Object.fromEntries(
+        auditCliJson.rule_audit.refused_files.map((r) => [path.basename(r.path), r.reason]),
+      );
+      assert.equal(cliRefMap['mcp_config.json'], 'credential_file_refused');
+      assert.equal(cliRefMap['.mcp.json'], 'credential_file_refused');
+      assert.equal(fs.existsSync(rMdAbs) && fs.existsSync(sMdAbs), true);
+    });
+
+    // Also verify chmod 0o000 on _agents and _agent directories directly (zero readdir/stat)
+    withChmodMany([path.join(g3Ws, '_agents'), path.join(g3Ws, '_agent')], 0o000, () => {
+      const dirChk = checkAndTrack({ targetDir: g3Ws });
+      assert.equal(dirChk.exitCode, 0);
+      assert.equal(dirChk.result.verdict, 'full_pass');
+      assert.equal(dirChk.result.scanned_doc_count, 1);
+      assert.equal(dirChk.result.excluded_rule_count, 6);
+
+      for (const dirRel of ['_agents', '_agent']) {
+        const blk = checkAndTrack({ targetDir: path.join(g3Ws, dirRel) });
+        assert.equal(blk.exitCode, 1);
+        assert.equal(blk.result.verdict, 'blocked');
+        assert.equal(blk.result.warnings[0].code, 'PROTECTED_RULE_TARGET');
+
+        const blkScope = checkAndTrack({ targetDir: g3Ws, scope: dirRel });
+        assert.equal(blkScope.exitCode, 1);
+        assert.equal(blkScope.result.warnings[0].code, 'PROTECTED_RULE_TARGET');
+      }
+    });
+
+    // APFS mixed-case GEMINI_CLI_HOME (MyGeminiCli vs mygeminicli) blocked by doc-tool check & vault-tool init
+    const myGeminiCli = path.join(tmp, 'MyGeminiCli');
+    writeFile(myGeminiCli, 'rules.md', '# Gemini CLI Rules\n');
+    const myGeminiCliLower = path.join(tmp, 'mygeminicli');
+
+    const docGeminiBlk = runCli(
+      DOC_TOOL,
+      ['check', myGeminiCliLower, '--json'],
+      { GEMINI_CLI_HOME: myGeminiCli },
+    );
+    assert.equal(docGeminiBlk.status, 1, docGeminiBlk.stdout + docGeminiBlk.stderr);
+    const docGeminiJson = JSON.parse(docGeminiBlk.stdout);
+    assert.equal(docGeminiJson.verdict, 'blocked');
+    assert.equal(docGeminiJson.warnings[0].code, 'PROTECTED_RULE_TARGET');
+
+    const vaultGeminiBlk = runCli(
+      VAULT_TOOL,
+      ['init', myGeminiCliLower, '--json'],
+      { GEMINI_CLI_HOME: myGeminiCli },
+    );
+    assert.equal(vaultGeminiBlk.status, 1, vaultGeminiBlk.stdout + vaultGeminiBlk.stderr);
+    assert.equal(JSON.parse(vaultGeminiBlk.stdout).error_code, 'PROTECTED_PATH');
+
+    // Positive control: whitespace GEMINI_CLI_HOME does not lock out normal workspace
+    const safeWs = path.join(tmp, 'safe-gemini-ws');
+    writeFile(safeWs, 'doc.md', '# Safe\nOK.\n');
+    const wsGeminiOk = runCli(
+      DOC_TOOL,
+      ['check', safeWs, '--json'],
+      { GEMINI_CLI_HOME: '   ' },
+      { cwd: safeWs },
+    );
+    assert.equal(wsGeminiOk.status, 0, wsGeminiOk.stdout + wsGeminiOk.stderr);
+    assert.equal(JSON.parse(wsGeminiOk.stdout).verdict, 'full_pass');
+
+    // 4) Verifier r1 regressions (Findings 1-3):
+    //    (a) Item-level item_seal blocks approved_removals/evidences/temporality/id/handoff_snapshot nullification + empty git sha
+    //    (b) Single-SHA --expect path@post works on modified doc & handoff (both --lock & --proposal) and still blocks unauthorized handoff write
+    //    (c) Nested/scalar bad plan inputs return INVALID_PLAN (never ENTRY_UNREADABLE or exit 0)
+    const r1Ws = path.join(tmp, 'r1-ws');
+    const r1Doc = writeFile(r1Ws, 'a.md', '# A\nKeep `KEEP_TOKEN` here.\n');
+    const r1Handoff = writeFile(r1Ws, 'handoff.md', '# Handoff\n## 待办\n- [ ] T1\n');
+    const r1Ev = writeFile(r1Ws, 'ev.txt', 'v1\n');
+    const badNestedPlans = [
+      { project: 'p', items: [{ id: 'C1', title: 't', targets: ['a.md'], evidences: [''] }] },
+      { project: 'p', items: [{ id: 'C1', title: 't', targets: ['a.md'], evidences: [123] }] },
+      { project: 'p', items: [{ id: 'C1', title: 't', targets: [{ path: 123 }], evidences: ['口述依据'] }] },
+      { project: { a: 1 }, items: [{ id: 'C1', title: 't', targets: ['a.md'], evidences: ['口述依据'] }] },
+      { project: 'p', items: [{ id: { b: 2 }, title: 't', targets: ['a.md'], evidences: ['口述依据'] }] },
+      { project: 'p', items: [{ id: 'C1', title: 999, targets: ['a.md'], evidences: ['口述依据'] }] },
+      { project: 'p', handoff: { path: 'handoff.md', extra: 1 }, items: [{ id: 'C1', title: 't', targets: ['a.md'], evidences: ['口述依据'] }] },
+    ];
+    for (const bp of badNestedPlans) {
+      const r = runFreeze({ targetDir: r1Ws, planData: bp, dryRun: true });
+      assert.equal(r.exitCode, 1, `Expected INVALID_PLAN for ${JSON.stringify(bp)}`);
+      assert.equal(r.result.error_code, 'INVALID_PLAN', `Expected INVALID_PLAN, got ${r.result.error_code}`);
+    }
+
+    const r1Frz = runFreeze({
+      targetDir: r1Ws,
+      planData: {
+        project: 'r1',
+        handoff: 'handoff.md',
+        items: [{ id: 'C1', title: 'Edit A', targets: ['a.md'], evidences: ['ev.txt'], handoff_todos: ['T1'] }],
+      },
+    });
+    assert.equal(r1Frz.exitCode, 0);
+    const r1LockOrig = JSON.parse(fs.readFileSync(r1Frz.result.lock_path, 'utf8'));
+    const tamperMutations = [
+      (o) => { o.items[0].approved_removals = ['KEEP_TOKEN']; },
+      (o) => { o.items[0].evidences = [{ kind: 'verbal', raw: '口述依据', label: '口述依据' }]; },
+      (o) => { o.items[0].temporality = '固定历史快照'; },
+      (o) => { o.items[0].id = 'C99'; },
+      (o) => { o.handoff_snapshot = null; },
+      (o) => { o.items[0].evidences = [{ kind: 'git', repo: '.', expected_sha: '' }]; },
+    ];
+    for (let idx = 0; idx < tamperMutations.length; idx++) {
+      const cloned = structuredClone(r1LockOrig);
+      tamperMutations[idx](cloned);
+      const tPath = writeFile(r1Ws, `.scratch/tamper-${idx}.lock.json`, `${JSON.stringify(cloned, null, 2)}\n`);
+      const tRes = runVerify({ targetDir: r1Ws, lock: tPath });
+      assert.equal(tRes.exitCode, 1, `Tamper #${idx} must fail`);
+      assert.equal(tRes.result.error_code, 'INPUT_INVALID', `Tamper #${idx} must return INPUT_INVALID`);
+    }
+
+    // Single-SHA --expect a.md@<postA> and handoff.md@<postH> compatibility on modified files (--lock and --proposal)
+    const [r1PreA, r1PreH, r1PreEv] = runSnapshot([r1Doc, r1Handoff, r1Ev]).result.files;
+    writeFile(r1Ws, 'a.md', '# A\nKeep `KEEP_TOKEN` updated.\n');
+    writeFile(r1Ws, 'handoff.md', '# Handoff\n## 待办\n- [x] T1\n');
+    const [r1PostA, r1PostH] = runSnapshot([r1Doc, r1Handoff]).result.files;
+
+    const singleLockAfter = runVerify({
+      targetDir: r1Ws,
+      lock: r1Frz.result.lock_path,
+      after: true,
+      expect: [`a.md@${r1PostA.sha256_12}`, `handoff.md@${r1PostH.sha256_12}`],
+    });
+    assert.equal(singleLockAfter.exitCode, 0, JSON.stringify(singleLockAfter.result));
+    assert.equal(singleLockAfter.result.verdict, 'passed');
+    assert.equal(singleLockAfter.result.views.view3_handoff_todos[0].status, 'closed');
+
+    // Single-SHA UNAUTHORIZED_HANDOFF_WRITE when C1 is skipped (eligibleCount === 0) and handoff changed
+    const singleUnauthHandoff = runVerify({
+      targetDir: r1Ws,
+      lock: r1Frz.result.lock_path,
+      skip: ['C1'],
+      after: true,
+      expect: [`handoff.md@${r1PostH.sha256_12}`],
+    });
+    assert.equal(singleUnauthHandoff.exitCode, 1);
+    assert.equal(singleUnauthHandoff.result.error_code, 'UNAUTHORIZED_HANDOFF_WRITE');
+
+    const r1Prop = writeFile(
+      r1Ws,
+      '过程文件/r1-single.md',
+      [
+        '# 提案',
+        `> **Handoff 快照**：\`handoff.md@${r1PreH.sha256_12}\``,
+        '## 一、拟落盘结论与依据',
+        '- [x] **[C1]** 更新 A',
+        `  - 拟写目标：\`a.md@${r1PreA.sha256_12}\``,
+        `  - 关键依据：\`ev.txt@${r1PreEv.sha256_12}\``,
+        '  - 关联 Handoff 待办：T1',
+      ].join('\n'),
+    );
+    const singlePropAfter = runVerify({
+      targetDir: r1Ws,
+      proposal: r1Prop,
+      after: true,
+      expect: [`a.md@${r1PostA.sha256_12}`, `handoff.md@${r1PostH.sha256_12}`],
+    });
+    assert.equal(singlePropAfter.exitCode, 0, JSON.stringify(singlePropAfter.result));
+    assert.equal(singlePropAfter.result.verdict, 'passed');
+
+    // 5) Verifier r2 regressions: hybrid evidence object and top-level lock_seal whole-item deletion protection
+    const hybridEvFrz = runFreeze({
+      targetDir: r1Ws,
+      planData: {
+        items: [{ id: 'C1', title: 'hybrid', targets: ['a.md'], evidences: [{ raw: 123, path: 'ev.txt' }] }],
+      },
+    });
+    assert.equal(hybridEvFrz.exitCode, 1);
+    assert.equal(hybridEvFrz.result.error_code, 'INVALID_PLAN');
+
+    const r2Ws = path.join(tmp, 'r2-collection-seal');
+    writeFile(r2Ws, 'a.md', '# A\nBody A.\n');
+    writeFile(r2Ws, 'b.md', '# B\nBody B.\n');
+    writeFile(r2Ws, 'handoff.md', '# Handoff\n## 待办\n- [ ] T1\n');
+    const r2Frz = runFreeze({
+      targetDir: r2Ws,
+      planData: {
+        handoff: 'handoff.md',
+        items: [
+          { id: 'C1', title: 'edit a', targets: ['a.md'], evidences: ['口述依据'], handoff_todos: ['T1'] },
+          { id: 'C2', title: 'edit b', targets: ['b.md'], evidences: ['口述依据'], handoff_todos: ['T1'] },
+        ],
+      },
+    });
+    assert.equal(r2Frz.exitCode, 0, JSON.stringify(r2Frz.result));
+    const r2OrigLock = JSON.parse(fs.readFileSync(r2Frz.result.lock_path, 'utf8'));
+    assert.equal(typeof r2OrigLock.lock_seal, 'string');
+    const delC2Lock = writeFile(
+      r2Ws,
+      '.scratch/del-c2.lock.json',
+      `${JSON.stringify({ ...r2OrigLock, items: [r2OrigLock.items[0]] }, null, 2)}\n`,
+    );
+    const delC2Res = runVerify({ targetDir: r2Ws, lock: delC2Lock });
+    assert.equal(delC2Res.exitCode, 1);
+    assert.equal(delC2Res.result.error_code, 'INPUT_INVALID');
+
+    const dupDropC2Lock = writeFile(
+      r2Ws,
+      '.scratch/dup-drop-c2.lock.json',
+      `${JSON.stringify({ ...r2OrigLock, items: [r2OrigLock.items[0], { ...r2OrigLock.items[0] }] }, null, 2)}\n`,
+    );
+    const dupDropC2Res = runVerify({ targetDir: r2Ws, lock: dupDropC2Lock });
+    assert.equal(dupDropC2Res.exitCode, 1);
+    assert.equal(dupDropC2Res.result.error_code, 'INPUT_INVALID');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * waa-neat-freak v5.0.0 — Rule Evolution Vault Engine
+ * waa-neat-freak v5.0.1 — Rule Evolution Vault Engine
  * Node.js >= 18 ESM, stdlib + ./lib/core-guard.mjs only.
  */
 
@@ -95,6 +95,8 @@ const AUDIT_CRED_FILES = new Set([
   '.npmrc',
   '.pypirc',
   'credentials.json',
+  'mcp_config.json',
+  '.mcp.json',
 ]);
 
 const AUDIT_CRED_RE = /\.(?:key|pem|p12|pfx)$|^id_(?:rsa|ed25519|ecdsa|dsa)(?:$|[._-])|^secrets\./i;
@@ -114,6 +116,8 @@ const STANDARD_RULE_DIRS = [
   '.claude/rules',
   '.agents/rules',
   '.agent/rules',
+  '_agents/rules',
+  '_agent/rules',
   '.gemini/rules',
   '.cursor/rules',
   '.github/instructions',

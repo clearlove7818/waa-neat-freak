@@ -33,12 +33,12 @@
 
 本节为全树唯一全局基线槽，分枝与演进台账仅引用 `#baseline`，不复写全局基线表。
 
-- **发布基线与当前状态**：当前主线基线为 **`v5.0.0`（截至 `2026-12-24`，合入 `PR #1`，托管于公开仓库 [clearlove7818/waa-neat-freak][repo]，承接上一标签基线 `v4.0.1` `main@4a279b5`）**，全仓收敛为 **15 文件零外部依赖双深模块架构**（新增内部底座 `scripts/lib/core-guard.mjs` 与 `scripts/lib/role-classifier.mjs`，双引擎共用唯一安全守卫、脱敏、文件锁、原子写、严格 CLI 解析与 3 层角色分类器）。
+- **发布基线与当前状态**：当前版本为 **`v5.0.1`（截至 `2026-12-24`，合入 `PR #2`，托管于公开仓库 [clearlove7818/waa-neat-freak][repo]，承接标签基线 `v5.0.0` `main@3039726` / `PR #1`）**，全仓收敛为 **15 文件零外部依赖双深模块架构**（内部底座 `scripts/lib/core-guard.mjs` 与 `scripts/lib/role-classifier.mjs`，双引擎共用唯一安全守卫、脱敏、文件锁、原子写、严格 CLI 解析与 3 层角色分类器）。
 - **运行时与四端零强依赖**：宿主仅需 **Node.js >= 18**（零第三方 npm 包）；无 Node 时诚实降级为手工抽检（`manual_partial`）。独立运行于 Claude Code、OpenAI Codex、OpenCode 与 Antigravity CLI，未挂载 `doc-vibe-map`、`waa-relax-go` 或 `tech-doc-style-chinese` 时以内置兜底红线自足并静默跳过未装技能。
 - **手动三锁（`MANUAL-ONLY`）**：`SKILL.md` 声明 `disable-model-invocation: true` 与 `MANUAL-ONLY.` 前缀，`agents/openai.yaml` 声明 `allow_implicit_invocation: false` 与 54 字符 `short_description`（符合 25–64 字符规格）。
 - **已验范围与未验边界**：
-  - **已验目标**：全量隔离自动化回归测试 `node --test tests/neat-freak.test.mjs` 实跑 `21/21` 全通（覆盖 204+ `v3.0.0` 分类语料、29 项诊断码运行时触发、真实 v3 素材库兼容、8 进程并行写库并发压测与对抗加固回归），以及 `node scripts/doc-tool.mjs check .` 返回 `full_pass`（`0` 错误、`0` 警告、`map_tree`）。
-  - **未验边界（截至 `2026-12-24`）**：① Claude Code、OpenAI Codex、OpenCode、Antigravity CLI 四端真机 UI 发现与手动锁实测矩阵待安装后核验；② 原生 Windows NTFS 跨平台实跑待补验（当前已在 macOS 隔离沙箱完成全部 21 项回归与 8 进程并发压测）。
+  - **已验目标**：全量隔离自动化回归测试 `node --test tests/neat-freak.test.mjs` 实跑 `22/22` 全通（覆盖 204+ `v3.0.0` 分类语料、29 项诊断码运行时触发、真实 v3 素材库兼容、并发写库压测与 `v5.0.1` 对抗加固回归），`node scripts/doc-tool.mjs check .` 返回 `full_pass`（`0` 错误、`0` 警告、`map_tree`），以及 Antigravity CLI（`agy`）端安装态四工友全链路实跑与对抗证伪验收（手动三锁零常驻开销、12 进程并发压测、死 PID 锁恢复、APFS 大小写与软链防线全通，并补齐 Agy `_agents/`/`_agent/` 与 `hooks.json`/`plugin.json`/`mcp_config.json` 防护、`freeze --plan` 严格校验及 `.lock.json` `snapshot_seal`/`item_seal`/`lock_seal` 本地防误改完整性校验）。
+  - **未验边界（截至 `2026-12-24`）**：① Claude Code、OpenAI Codex、OpenCode 三端真机 UI 发现与手动锁实测矩阵待安装后核验（Antigravity CLI 端已完成实跑核验）；② 原生 Windows NTFS 跨平台实跑待补验（已在 macOS 隔离沙箱完成全部 22 项回归与 12 进程并发压测）。
 
 ## 仓库 15 文件结构与四端入口
 
@@ -46,7 +46,7 @@
 
 ```text
 waa-neat-freak/
-├── SKILL.md                           # 手动三锁总控入口（v5.0.0，<= 60 行）
+├── SKILL.md                           # 手动三锁总控入口（v5.0.1，<= 60 行）
 ├── README.md                          # 本仓 doc-vibe-map 树干（全局基线 #baseline 与契约总览）
 ├── LICENSE                            # 本仓 MIT 许可
 ├── THIRD_PARTY_NOTICES.md             # 上游 khazix-skills 署名与 MIT 许可原文
@@ -120,8 +120,8 @@ node scripts/vault-tool.mjs close --input <jsonFile|-> [--vault <dir>] [--dry-ru
 
 ### 跨会话接手与防退化红线
 
-- **严禁触碰受保护规则链与凭据**：双引擎共用 `scripts/lib/core-guard.mjs` 词法 + 深解析（64 跳）双重校验；使命 A 与存卡模式对 9 类项目规则路径、四端全局规则根与全部凭据文件（含 `id_rsa*` / `id_ed25519*` / `id_ecdsa*` / `id_dsa*` 后缀私钥）保持 0 字节零读；仅使命 B 档位 3 显式传入 `--audit-rules` 时只读核查目标 `.md` 规则文件，任何模式永久 0 写盘。
-- **写前冻结 + 写后反静默丢失**：`freeze` 仅允许写入 `<targetDir>/.scratch/`（或安全非受保护 `/tmp`）；`verify --after` 强制校验 `UNAUTHORIZED_TARGET_WRITE`、`CHECK_FAILED` 与 `UNDECLARED_LITERAL_LOSS`，杜绝越权写盘、带错核销 Handoff 或瘦身时静默删丢命令/路径/常量。
+- **严禁触碰受保护规则链与凭据**：双引擎共用 `scripts/lib/core-guard.mjs` 词法 + 深解析（64 跳）双重校验；使命 A 与存卡模式对 9 类项目规则路径与定制配置（含 Antigravity `_agents/`/`_agent/`、`hooks.json`/`plugin.json`）、四端全局规则根（含可选 `$GEMINI_CLI_HOME`）与全部凭据文件（含 `mcp_config.json`/`.mcp.json` 及 `id_rsa*` / `id_ed25519*` / `id_ecdsa*` / `id_dsa*` 后缀私钥）保持 0 字节零读；仅使命 B 档位 3 显式传入 `--audit-rules` 时只读核查目标 `.md` 规则文件，任何模式永久 0 写盘。
+- **严格计划校验 + 机锁完整性铅封 + 写后反静默丢失**：`freeze --plan` 严格校验输入 Schema 与嵌套标量类型（未知键、缺/空/非数组 `evidences`、非法标量或 `targets`/`handoff` 逃逸 `targetDir` 报 `INVALID_PLAN`），仅允许写入 `<targetDir>/.scratch/`（或安全非受保护 `/tmp`）并写入 `.lock.json` 目标级 `snapshot_seal`、条目级 `item_seal` 与顶层集合 `lock_seal` 本地防误改完整性校验（锁单被误改或损坏时 `verify --lock` 报 `INPUT_INVALID`）；`verify --after` 兼容单 SHA 与 `pre->post` 两种 `--expect` 规格，并在显式 `pre->post` 时核验 `pre_sha` 一致性，同步校验 `UNAUTHORIZED_TARGET_WRITE`、`CHECK_FAILED` 与 `UNDECLARED_LITERAL_LOSS`，自动解析 `handoff.md` 的 `delta_lines`/`delta_bytes`。
 - **v3 兼容与零回退基线**：保留 `classifyHeader` 导出、v3 全部 194 项分类用例、v3 `.md` 提案头/分节解析以及 v3 规则素材库只读兼容（`followup_archived`、`项目归属更正`、`本技能自身` 映射与 64-hex 前缀匹配）。
 - **安装态自检边界**：在源码仓运行 `node scripts/doc-tool.mjs check .` 应返回 `full_pass`（退出码 `0`）；若本技能已安装至 `~/.gemini/config/skills/` 等受保护全局规则根下，`check .` 会按预期返回 `PROTECTED_RULE_TARGET`（退出码 `1`），应改跑 `node --test tests/neat-freak.test.mjs` 走隔离临时副本自检。
 
