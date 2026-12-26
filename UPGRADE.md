@@ -23,9 +23,9 @@
 ## 一、升级守恒的五条不变量
 
 1. **手动三锁零常驻开销**：保持 `disable-model-invocation: true`、`agents/openai.yaml`（`allow_implicit_invocation: false`、`short_description` 25–64 字符）与 `MANUAL-ONLY.` 前缀。
-2. **规则链与凭据永久零修改墙**：绝不恢复自动扫描或改写 9 类项目规则路径、四端全局规则、`~/.codex/skills/`、机器记忆与凭据文件；使命 A 与存卡模式跨链零读正文；使命 B 仅在显式 `--audit-rules` 时只读体检目标规则文件且永久 0 写盘。
+2. **规则链与凭据永久零修改墙**：绝不恢复自动扫描或改写 9 类项目规则路径（含 `AGENTS.local.md`、`.windsurfrules` 与 `.qoder/`、`.trae/`、`.iflow/`、`.codebuddy/`）、四端全局规则、`~/.codex/skills/`、机器记忆与凭据文件（含 `secrets.*`，由统一 `isCredentialFilePath` 守卫）；使命 A 与存卡模式跨链零读正文（含受保护备份 `*.md(x).(bak|orig)`）；使命 B 仅在显式 `--audit-rules` 时只读体检目标 `.md`/`.mdc` 规则文件（含软链与共存提示）且永久 0 写盘。
 3. **正交双引擎与共享底座零外部依赖**：保持 Node.js >= 18 标准库零依赖架构——活文档引擎 `scripts/doc-tool.mjs` 与规则素材库引擎 `scripts/vault-tool.mjs` 共用内部纯标准库底座 `scripts/lib/core-guard.mjs` 与 `scripts/lib/role-classifier.mjs`，不合并越权、不引入第三方 npm 包。
-4. **冻结门禁与防丢闭环**：保持 `sense` 只读感知、`freeze` 机锁与无哈希决策卡、兼容 `--proposal` 通道、`verify` 写前 5 条件 Fail-Closed、母本落盘过 29 码 `check` 再核销 Handoff、`verify --after` 三视图与 `UNDECLARED_LITERAL_LOSS` 反静默丢失校验。
+4. **冻结门禁与防丢闭环**：保持 `sense` 只读感知、`freeze` 机锁与无哈希决策卡、兼容 `--proposal` 通道、`verify` 写前 5 条件 Fail-Closed、母本落盘过 30 码 `check`（含 `SENSITIVE_LITERAL_LEAK` 敏感防泄提示）再核销 Handoff、`verify --after` 三视图与 `UNDECLARED_LITERAL_LOSS` 反静默丢失校验。
 5. **四端独立自足、便携自检与 MIT 合规**：保持 Claude Code / Codex / OpenCode / Antigravity 四端无强依赖独立运行、`NO_SUBAGENT_USE` 默认单兵、安装在 `~/.gemini` 等受保护全局规则根下时可通过 `tests/neat-freak.test.mjs` 临时副本便携自检，以及 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 完整署名。
 
 ## 二、四问价值标尺（Q1–Q4）

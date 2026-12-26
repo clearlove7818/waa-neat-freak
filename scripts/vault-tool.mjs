@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * waa-neat-freak v5.0.1 — Rule Evolution Vault Engine
+ * waa-neat-freak v5.1.0 — Rule Evolution Vault Engine
  * Node.js >= 18 ESM, stdlib + ./lib/core-guard.mjs only.
  */
 
@@ -16,6 +16,7 @@ import {
   codePointSort,
   countLines,
   expandHome,
+  isCredentialFilePath,
   isProtectedRulePath,
   isValidIsoDate,
   matchFenceBoundary,
@@ -89,24 +90,17 @@ const EVO_BODY_SPEC = [
   ['重审触发条件', 'revisit_trigger', '<明确什么新的可证伪信号出现时才允许重启重审>'],
 ];
 
-const AUDIT_CRED_FILES = new Set([
-  'opencode.json',
-  'opencode.jsonc',
-  '.npmrc',
-  '.pypirc',
-  'credentials.json',
-  'mcp_config.json',
-  '.mcp.json',
-]);
-
-const AUDIT_CRED_RE = /\.(?:key|pem|p12|pfx)$|^id_(?:rsa|ed25519|ecdsa|dsa)(?:$|[._-])|^secrets\./i;
-const AUDIT_SAFE_ENV = new Set(['.env.example', '.env.sample', '.env.template']);
+const RULE_DOC_EXT_RE = /\.mdc?$/i;
+const CLAUDE_AT_IMPORT_RE =
+  /(?:^|[\s(])@((?:\.\.?\/|~\/|\/)?[A-Za-z0-9_./-]+\.mdc?)(?=$|[\s),.;:!?])/gm;
+const INSTRUCTION_HIDDEN_PARENTS = new Set(['.claude', '.codex', '.gemini', '.agents']);
 
 const STANDARD_RULE_FILES = [
   'AGENTS.md',
   'AGENTS.override.md',
   'CLAUDE.md',
   'CLAUDE.local.md',
+  '.claude/CLAUDE.md',
   'GEMINI.md',
   'copilot-instructions.md',
   '.github/copilot-instructions.md',
@@ -1130,17 +1124,6 @@ function buildTriageSummary(pendingItems, allCardsById) {
   };
 }
 
-function isAuditCredentialPath(targetPath) {
-  const base = path.basename(String(targetPath ?? '')).toLowerCase();
-  if (AUDIT_CRED_FILES.has(base) || AUDIT_CRED_RE.test(base)) {
-    return true;
-  }
-  if ((base === '.env' || base.startsWith('.env.')) && !AUDIT_SAFE_ENV.has(base)) {
-    return true;
-  }
-  return false;
-}
-
 function collectMarkdownFiles(dirPath, depth, out) {
   if (depth > 3 || !pathExists(dirPath)) {
     return;
@@ -1161,7 +1144,7 @@ function collectMarkdownFiles(dirPath, depth, out) {
     const full = path.join(dirPath, ent.name);
     if (ent.isDirectory()) {
       collectMarkdownFiles(full, depth + 1, out);
-    } else if (ent.isFile() && ent.name.toLowerCase().endsWith('.md')) {
+    } else if ((ent.isFile() || ent.isSymbolicLink()) && RULE_DOC_EXT_RE.test(ent.name)) {
       out.push(full);
     }
   }
@@ -1298,18 +1281,106 @@ function getRuleBudget(filePath) {
   return { budget_kind: 'bytes', budget_limit: 24576 };
 }
 
+function extractClaudeAtImports(text, baseDir, env) {
+  const cleaned = stripMarkdownFences(text)
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/(`+)([\s\S]*?)\1/g, ' ');
+  const imports = new Set();
+  CLAUDE_AT_IMPORT_RE.lastIndex = 0;
+  let m;
+  while ((m = CLAUDE_AT_IMPORT_RE.exec(cleaned)) !== null) {
+    const expanded = expandHome(m[1], env);
+    if (!expanded) {
+      continue;
+    }
+    const resolved = path.isAbsolute(expanded)
+      ? path.resolve(expanded)
+      : path.resolve(baseDir, expanded);
+    imports.add(resolveDeepPath(resolved));
+  }
+  return imports;
+}
+
+function resolveInstructionProjectDir(absPath, env) {
+  const base = path.basename(absPath).toLowerCase();
+  const parent = path.dirname(absPath);
+  const parentBase = path.basename(parent).toLowerCase();
+  const globalRoots = [];
+  const homeClaude = expandHome('~/.claude', env);
+  if (homeClaude) {
+    globalRoots.push(resolveDeepPath(homeClaude));
+  }
+  const claudeConfigDir = String(env?.CLAUDE_CONFIG_DIR ?? '').trim();
+  if (claudeConfigDir) {
+    const expandedCfg = expandHome(claudeConfigDir, env);
+    if (expandedCfg) {
+      globalRoots.push(resolveDeepPath(expandedCfg));
+    }
+  }
+  const parentDeep = resolveDeepPath(parent);
+  if (globalRoots.includes(parentDeep)) {
+    return null;
+  }
+  if ((base === 'claude.md' || base === 'claude.local.md') && parentBase === '.claude') {
+    return path.dirname(parent);
+  }
+  if (base === 'claude.md' || base === 'claude.local.md' || base === 'agents.md') {
+    if (INSTRUCTION_HIDDEN_PARENTS.has(parentBase)) {
+      return null;
+    }
+    return parent;
+  }
+  return null;
+}
+
 function auditSingleRuleFile(absPath, ruleRoot, env) {
+  let lst = null;
+  try {
+    lst = fs.lstatSync(absPath);
+  } catch {
+    lst = null;
+  }
+  const isSymlink = Boolean(lst?.isSymbolicLink());
+  let symlinkTarget = null;
+  if (isSymlink) {
+    try {
+      symlinkTarget = redactOutputPath(fs.readlinkSync(absPath), env);
+    } catch {
+      symlinkTarget = null;
+    }
+  }
+  const symlinkMeta = isSymlink ? { is_symlink: true, symlink_target: symlinkTarget } : {};
   const deep = resolveDeepPath(absPath);
-  if (isAuditCredentialPath(absPath) || isAuditCredentialPath(deep)) {
-    return { refused: { path: redactOutputPath(absPath, env), reason: 'credential_file_refused' } };
+  if (isCredentialFilePath(absPath) || isCredentialFilePath(deep)) {
+    return {
+      refused: {
+        path: redactOutputPath(absPath, env),
+        reason: 'credential_file_refused',
+        ...symlinkMeta,
+      },
+    };
   }
-  if (!absPath.toLowerCase().endsWith('.md') || !deep.toLowerCase().endsWith('.md')) {
-    return { refused: { path: redactOutputPath(absPath, env), reason: 'non_markdown_file' } };
+  if (!RULE_DOC_EXT_RE.test(absPath) || !RULE_DOC_EXT_RE.test(deep)) {
+    return {
+      refused: {
+        path: redactOutputPath(absPath, env),
+        reason: 'non_markdown_file',
+        ...symlinkMeta,
+      },
+    };
   }
+  let st;
   let buf;
   try {
-    if (!fs.statSync(absPath).isFile()) {
-      return { refused: { path: redactOutputPath(absPath, env), reason: 'not_a_regular_file' } };
+    st = fs.statSync(absPath);
+    if (!st.isFile()) {
+      return {
+        refused: {
+          path: redactOutputPath(absPath, env),
+          reason: 'not_a_regular_file',
+          ...symlinkMeta,
+        },
+      };
     }
     buf = fs.readFileSync(absPath);
   } catch (err) {
@@ -1317,6 +1388,7 @@ function auditSingleRuleFile(absPath, ruleRoot, env) {
       refused: {
         path: redactOutputPath(absPath, env),
         reason: err.code || err.message,
+        ...symlinkMeta,
       },
     };
   }
@@ -1344,14 +1416,63 @@ function auditSingleRuleFile(absPath, ruleRoot, env) {
       budget_usage_pct,
       over_budget: metric > budget_limit,
       dead_path_refs: dead,
+      is_symlink: isSymlink,
+      symlink_target: symlinkTarget,
     },
+    _realKey: `${st.dev}:${st.ino}`,
+    _realPath: deep,
+    _absPath: absPath,
+    _atImports: extractClaudeAtImports(text, baseDir, env),
   };
+}
+
+function collectCoexistenceWarnings(auditedEntries, env) {
+  const groups = new Map();
+  for (const entry of auditedEntries) {
+    const projectDirRaw = resolveInstructionProjectDir(entry._absPath, env);
+    if (!projectDirRaw) {
+      continue;
+    }
+    const groupKey = resolveDeepPath(projectDirRaw);
+    if (!groups.has(groupKey)) {
+      groups.set(groupKey, { projectDirRaw, claudeEntries: [], agentsEntry: null });
+    }
+    const group = groups.get(groupKey);
+    const base = path.basename(entry._absPath).toLowerCase();
+    if (base === 'claude.md' || base === 'claude.local.md') {
+      group.claudeEntries.push(entry);
+    } else if (base === 'agents.md' && !group.agentsEntry) {
+      group.agentsEntry = entry;
+    }
+  }
+  const warnings = [];
+  for (const group of groups.values()) {
+    if (group.claudeEntries.length === 0 || !group.agentsEntry) {
+      continue;
+    }
+    const agentsEntry = group.agentsEntry;
+    const isLinked = group.claudeEntries.some(
+      (ce) => ce._realKey === agentsEntry._realKey || ce._atImports.has(agentsEntry._realPath),
+    );
+    if (!isLinked) {
+      warnings.push({
+        code: 'CLAUDE_AGENTS_UNLINKED_COEXISTENCE',
+        project_dir: redactOutputPath(group.projectDirRaw, env),
+        claude_files: codePointSort([...new Set(group.claudeEntries.map((e) => e.audited.path))]),
+        agents_file: agentsEntry.audited.path,
+        message:
+          'CLAUDE.md family and AGENTS.md coexist without symlink or @AGENTS.md import; clients that skip AGENTS.md when CLAUDE.md exists may diverge.',
+      });
+    }
+  }
+  return codePointSort(warnings, (w) => w.project_dir);
 }
 
 function runRuleAudit(opts, env) {
   const candidates = discoverRuleCandidates(opts, env);
   const ruleRoot = isStr(opts.ruleRoot) ? path.resolve(expandHome(opts.ruleRoot, env)) : null;
   const audited_files = [];
+  const auditedEntries = [];
   const refused_files = [];
   let over_budget_count = 0;
   let dead_path_count = 0;
@@ -1361,13 +1482,15 @@ function runRuleAudit(opts, env) {
       refused_files.push(res.refused);
     } else if (res.audited) {
       audited_files.push(res.audited);
+      auditedEntries.push(res);
       if (res.audited.over_budget) {
         over_budget_count += 1;
       }
       dead_path_count += res.audited.dead_path_refs.length;
     }
   }
-  return { audited_files, over_budget_count, dead_path_count, refused_files };
+  const coexistence_warnings = collectCoexistenceWarnings(auditedEntries, env);
+  return { audited_files, over_budget_count, dead_path_count, coexistence_warnings, refused_files };
 }
 
 // ---- runVaultStatus ----

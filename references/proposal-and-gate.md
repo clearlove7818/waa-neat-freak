@@ -1,6 +1,6 @@
-# 感知路由、冻结机锁、门禁契约与 29 项诊断码全表
+# 感知路由、冻结机锁、门禁契约与 30 项诊断码全表
 
-本文件定义使命 A 的 `sense` 自动感知、审阅与审批路由、`freeze` 机锁与无哈希决策卡、兼容 `.md` 提案骨架、`scripts/doc-tool.mjs` 命令契约与全部 29 项诊断码。
+本文件定义使命 A 的 `sense` 自动感知、审阅与审批路由、`freeze` 机锁与无哈希决策卡、兼容 `.md` 提案骨架、`scripts/doc-tool.mjs` 命令契约与全部 30 项诊断码。
 
 ## 一、零参数自动感知（`sense`）与审阅审批路由
 
@@ -89,12 +89,13 @@ node scripts/doc-tool.mjs verify [targetDir] [--lock <file>] [--approve <C1,C2>]
   - **`verify` 3 态**：`passed`（`0`，写前门禁或写后全量验证通过）；`partial_pass`（`2`，`--after` 核心门禁通过但联动 `check` 返回 `partial_pass`）；`failed`（`1`，门禁失败、硬错、漂移、越权写或反丢校验失败）。
   - **严格 CLI 解析**：`doc-tool.mjs` 与 `vault-tool.mjs` 共用 `parseStrictCli`，`-h`/`--help` 与 `-v`/`--version` 返回 `0`，未知子命令、未知参数、参数吞并或非法整数统一返回 **`64`**。
 - **受保护规则与凭据零读边界（词法 + 64 跳 `resolveDeepPath` 双检，打开前即拒读）**：
-  - 9 类项目规则与定制配置：文件 `AGENTS.md`、`AGENTS.override.md`、`CLAUDE.md`、`CLAUDE.local.md`、`GEMINI.md`、`.cursorrules`、`copilot-instructions.md`、`hooks.json`、`plugin.json`（大小写不敏感），及目录 `.agents/`、`.agent/`、`_agents/`、`_agent/`、`.claude/`、`.codex/`、`.gemini/`、`.opencode/`、`.cursor/`、`.windsurf/`、`.github/instructions/`（含 Antigravity 下划线工作区目录）。
+  - 9 类项目规则与定制配置：文件 `AGENTS.md`、`AGENTS.override.md`、`AGENTS.local.md`、`CLAUDE.md`、`CLAUDE.local.md`、`GEMINI.md`、`.cursorrules`、`.windsurfrules`、`copilot-instructions.md`、`hooks.json`、`plugin.json`（大小写不敏感），及目录 `.agents/`、`.agent/`、`_agents/`、`_agent/`、`.claude/`、`.codex/`、`.gemini/`、`.opencode/`、`.cursor/`、`.windsurf/`、`.qoder/`、`.trae/`、`.iflow/`、`.codebuddy/`、`.github/instructions/`（含 Antigravity 下划线工作区目录；同规则同步覆盖去后缀的受保护 `*.md(x).(bak|orig)` 备份零读防护）。
   - 四端全局规则根：`~/.claude`（含 `$CLAUDE_CONFIG_DIR`）、`~/.codex`（含 `$CODEX_HOME`）、`~/.gemini`（含可选 `$GEMINI_CLI_HOME`）、`~/.config/opencode`（含 `$XDG_CONFIG_HOME/opencode`）；空白环境变量自动忽略、不回退当前目录，POSIX 小写前缀比对免疫 APFS 大小写绕过。
-  - 凭据与密钥文件（0 字节读取，`snapshot` 返回 `protected_rule_refused: true`）：`.env` 与 `.env.*`（豁免 `.env.example` / `.env.sample` / `.env.template`）、`opencode.json` / `opencode.jsonc`、`mcp_config.json` / `.mcp.json`、`.npmrc`、`.pypirc`、`credentials.json`、`secrets.json` / `secrets.yaml` / `secrets.yml`、`*.pem` / `*.key` / `*.p12` / `*.pfx` 及全部 `id_rsa*` / `id_ed25519*` / `id_ecdsa*` / `id_dsa*`（含 `_prod`/`_work`/`.pub`/`.bak` 等后缀变体）。
+  - 凭据与密钥文件（0 字节读取，`snapshot` 返回 `protected_rule_refused: true`，由统一 `isCredentialFilePath` 守卫）：`.env` 与 `.env.*`（豁免 `.env.example` / `.env.sample` / `.env.template`）、`opencode.json` / `opencode.jsonc`、`mcp_config.json` / `.mcp.json`、`.npmrc`、`.pypirc`、`credentials.json`、`secrets.*`（覆盖 `secrets.json` / `secrets.yaml` / `secrets.yml` / `secrets.toml` / `secrets.env` 等）、`*.pem` / `*.key` / `*.p12` / `*.pfx` 及全部 `id_rsa*` / `id_ed25519*` / `id_ecdsa*` / `id_dsa*`（含 `_prod`/`_work`/`.pub`/`.bak` 等后缀变体）。
 - **两击停损**：Step 3 `check` 报错时至多定向修 2 轮（每轮修前复验目标未外部漂移）；第 2 轮仍不通过即停手，严禁核销 Handoff，如实交付三视图报告。
+- **反绕过门禁红线**：允许运行项目既有授权的文档或链接检查命令辅助核验，但严禁通过注释报错、调松规则阈值、将真问题塞入历史小节或滥用 `approved_removals` 来规避 `check` 与 `verify` 门禁。
 
-## 四、29 项诊断码全表（15 Errors + 5 Blocked + 9 Advisory）
+## 四、30 项诊断码全表（15 Errors + 5 Blocked + 10 Advisory）
 
 | 诊断码 | 级别 | 触发条件与处置 |
 | --- | --- | --- |
@@ -108,7 +109,7 @@ node scripts/doc-tool.mjs verify [targetDir] [--lock <file>] [--approve <C1,C2>]
 | `HANDOFF_FORBIDDEN_BASELINE` | Error (`failed`) | 活 Handoff 文档包含 `#baseline`；移除基线锚点 |
 | `PROCESS_ARCHIVE_LINK` | Error (`failed`) | 现役母本链向 `--archive-dir` 归档目录（含编码或 `../` 绕过）；脱壳内化结论并删链 |
 | `VIBE_MAP_REVERSE_HANDOFF` | Error (`failed`) | 长期母本反向链向活 Handoff；移除反向链接 |
-| `UNREADABLE_FILE` | Error (`failed`) | 活跃文档或非受保护链接目标因权限（`EACCES`/`EPERM`）无法读取；排查权限或编码损坏 |
+| `UNREADABLE_FILE` | Error (`failed`) | 活跃文档、非受保护链接目标因权限（`EACCES`/`EPERM`）无法读取，或 `targetDir` 内非受保护、非忽略且非归档的断链 `.md` 软链无法解析（`BROKEN_SYMLINK`）；排查权限、编码损坏或修复断链软链 |
 | `VIBE_MAP_MISSING_STOPLINE` | Error (`failed`) | 带契约头的 `trunk` / `branch` 缺少双区停视线 `---`；在契约头后补齐停视线 |
 | `VIBE_MAP_UPPER_LINK` | Error (`failed`) | 带契约头文档上区（含标题后、契约头前区域）出现 Markdown 链接、已定义引用链接或 `<https://...>` 自动链接；移至下区或改写为纯文本 |
 | `VIBE_MAP_UPPER_TECH_LITERAL` | Error (`failed`) | 带契约头文档上区出现行内代码、文件路径、根配置文件、家目录路径、PR/SHA、全大写机器常量或 `--flag`（豁免行内图片、`Next.js`/`Node.js` 等框架名与邮箱域名）；移至下区 |
@@ -127,3 +128,4 @@ node scripts/doc-tool.mjs verify [targetDir] [--lock <file>] [--approve <C1,C2>]
 | `UNDATED_TEMPORAL_ASSERTION` | Advisory | 活跃非历史、非台账、非交接正文（引号与反引号外）出现「目前」「近期」「最近」「刚上线」「刚刚上线」「现阶段」且同段缺少 `YYYY-MM-DD` 或 `YYYY 年 M 月` 绝对日期；补齐绝对日期 |
 | `STALE_PACKAGE_SCRIPT` | Advisory | 活跃非历史、非台账区行内代码引用的 `npm run <script>`（无占位符）在仓内 `package.json` 的 `scripts` 中不存在；更新文档或修正脚本名 |
 | `STALE_CLI_FLAG` | Advisory | 活跃非历史、非台账区行内代码引用的 `node <relScript> ... --<flag>` 中某参数在目标脚本及其 `./lib/*.mjs` 中均不存在；修正过期参数示例 |
+| `SENSITIVE_LITERAL_LEAK` | Advisory | 活跃活文档（含 YAML frontmatter、正文与围栏代码块）中检出疑似未脱敏密文、凭据 URI、私钥头或本机绝对家目录路径（豁免常见文档占位符，告警不回显原密文）；改写为 `~/` 或安全占位符 |
