@@ -1,5 +1,5 @@
 /**
- * waa-neat-freak v5.0.1 — Shared Security, Redaction, Lock, Atomic-IO, Git & CLI Guard
+ * waa-neat-freak v5.1.0 — Shared Security, Redaction, Lock, Atomic-IO, Git & CLI Guard
  * Node.js >= 18 ESM, standard library only.
  */
 
@@ -8,7 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
-export const NEAT_FREAK_VERSION = '5.0.1';
+export const NEAT_FREAK_VERSION = '5.1.0';
 
 export const IGNORED_DIRS = new Set([
   '.git',
@@ -23,15 +23,26 @@ export const IGNORED_DIRS = new Set([
   '.cache',
   '.turbo',
   'coverage',
+  '__fixtures__',
+]);
+
+const TEST_FIXTURE_PARENT_DIRS = new Set([
+  'test',
+  'tests',
+  '__tests__',
+  'spec',
+  'specs',
 ]);
 
 const PROTECTED_RULE_FILES = new Set([
   'agents.md',
   'agents.override.md',
+  'agents.local.md',
   'claude.md',
   'claude.local.md',
   'gemini.md',
   '.cursorrules',
+  '.windsurfrules',
   'copilot-instructions.md',
   'hooks.json',
   'plugin.json',
@@ -48,6 +59,10 @@ const PROTECTED_RULE_DIRS = new Set([
   '.opencode',
   '.cursor',
   '.windsurf',
+  '.qoder',
+  '.trae',
+  '.iflow',
+  '.codebuddy',
 ]);
 
 const PROTECTED_DIR_PAIRS = [
@@ -74,17 +89,20 @@ const SAFE_ENV_FILES = new Set([
   '.env.template',
 ]);
 
-const CREDENTIAL_RE = /\.(?:pem|key|p12|pfx)$|^id_(?:rsa|ed25519|ecdsa|dsa)(?:$|[._-])/i;
+const CREDENTIAL_RE = /\.(?:pem|key|p12|pfx)$|^id_(?:rsa|ed25519|ecdsa|dsa)(?:$|[._-])|^secrets\./i;
 
-const LOCAL_HOME_PATH_RE = new RegExp(
+const POSIX_HOME_PATH_RE = new RegExp(
   '(?<![A-Za-z0-9_])(?:' +
     '/System/Volumes/Data/Users/' +
     '|/Volumes/[^/\\s"\'`）)，、。；;：:<>]+/Users/' +
     '|/mnt/[a-z]/Users/' +
     '|/Users/' +
     '|/home/' +
-    '|[A-Za-z]:[\\\\/]Users[\\\\/]' +
     ')[^\\s"\'`）)，、。；;：:<>]+',
+);
+
+const WIN_HOME_PATH_RE = new RegExp(
+  '(?<![A-Za-z0-9_])[A-Za-z]:[\\\\/]Users[\\\\/][^\\s"\'`）)，、。；;：:<>]+',
   'i',
 );
 
@@ -101,6 +119,9 @@ const SECRET_TOKEN_RE = new RegExp(
     '|eyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}' +
     ')',
 );
+
+const SECRET_TOKEN_GLOBAL_RE = new RegExp(SECRET_TOKEN_RE.source, 'g');
+const AWS_DOC_EXAMPLE_KEY_RE = /^(?:AKIA|ASIA)[0-9A-Z]*EXAMPLE$/;
 
 const BEARER_TOKEN_RE = new RegExp(
   '\\bBearer[ \\t]+(?=[A-Za-z0-9._+/=-]{16,})' +
@@ -121,6 +142,24 @@ const URL_CREDENTIAL_RE = new RegExp(
     '://[^\\s:@/?#]+:[^\\s@/?#]+@[^\\s/?#]+',
   'i',
 );
+
+const URL_CREDENTIAL_GLOBAL_RE = new RegExp(
+  '\\b(?:https?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?|ftps?|sftp|ssh)' +
+    '://[^\\s:@/?#]+:([^\\s@/?#]+)@[^\\s/?#]+',
+  'gi',
+);
+
+const DOC_URL_PASS_PLACEHOLDER_RE =
+  /^(?:\*+|x+|\.+|_+|pass(?:word)?|pwd|secret|token|changeme|replace[_-]?me|placeholder|dummy|redacted|<[^>]*>|\$\{[^}]*\}|\{\{[^}]*\}\}|your[_-]?[a-z0-9_.-]*|example[_-]?[a-z0-9_.-]*)$/i;
+
+const DOC_ENV_VALUE_PLACEHOLDER_RE =
+  /^(?:\*+|x+|\.+|_+|none|null|true|false|empty|unset|redacted|masked|changeme|replace[_-]?me|placeholder|dummy|todo|<[^>]*>|\$\{[^}]+\}|\$[A-Z_][A-Z0-9_]*|\{\{[^}]+\}\}|your[_-]?[a-z0-9_.-]*|example[_-]?[a-z0-9_.-]*)$/i;
+
+const DOC_ENV_RUNTIME_LOOKUP_RE =
+  /^(?:process\.env\.[A-Za-z0-9_]+|import\.meta\.env\.[A-Za-z0-9_]+|os\.environ(?:\.get)?|os\.getenv|Deno\.env\.get|env\.[A-Za-z0-9_]+)$/i;
+
+const DOC_ENV_SCHEMA_KEYWORD_RE =
+  /^(?:required|optional|nullable|undefined|string|number|boolean)$/i;
 
 const PRIVATE_KEY_RE = /-----BEGIN [A-Za-z0-9 ]*(?:PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----/i;
 
@@ -376,16 +415,61 @@ export function getGlobalRuleRoots(env = process.env) {
   return [...seen];
 }
 
+export function isTestFixtureDirSegments(segs) {
+  if (!Array.isArray(segs) || segs.length === 0) {
+    return false;
+  }
+  const low = segs.map((s) => String(s).toLowerCase());
+  for (let i = 0; i < low.length; i++) {
+    if (low[i] === '__fixtures__') {
+      return true;
+    }
+    if (
+      i + 1 < low.length &&
+      TEST_FIXTURE_PARENT_DIRS.has(low[i]) &&
+      low[i + 1] === 'fixtures'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isCredentialBaseName(name) {
+  if (!name) {
+    return false;
+  }
+  if (CREDENTIAL_FILES.has(name) || CREDENTIAL_RE.test(name)) {
+    return true;
+  }
+  if ((name === '.env' || name.startsWith('.env.')) && !SAFE_ENV_FILES.has(name)) {
+    return true;
+  }
+  return false;
+}
+
+export function isCredentialFilePath(targetPath) {
+  const base = path.basename(String(targetPath ?? '')).toLowerCase();
+  if (!base) {
+    return false;
+  }
+  const stripped = base.replace(/\.(?:bak|orig)$/, '');
+  return isCredentialBaseName(base) || (stripped !== base && isCredentialBaseName(stripped));
+}
+
 export function segmentsMatchProtected(segs, { includeGit = false } = {}) {
   if (!Array.isArray(segs) || segs.length === 0) {
     return false;
   }
   const low = segs.map((s) => String(s).toLowerCase());
   const last = low[low.length - 1];
-  if (PROTECTED_RULE_FILES.has(last) || CREDENTIAL_FILES.has(last) || CREDENTIAL_RE.test(last)) {
-    return true;
-  }
-  if ((last === '.env' || last.startsWith('.env.')) && !SAFE_ENV_FILES.has(last)) {
+  const stripped = last.replace(/\.(?:bak|orig)$/, '');
+  if (
+    PROTECTED_RULE_FILES.has(last) ||
+    PROTECTED_RULE_FILES.has(stripped) ||
+    isCredentialFilePath(last) ||
+    isCredentialFilePath(stripped)
+  ) {
     return true;
   }
   for (let i = 0; i < low.length; i++) {
@@ -584,7 +668,40 @@ function isSecretKeyName(rawKey) {
   return SECRET_KEY_SUFFIX_RE.test(upper);
 }
 
-function hasEnvSecretAssignment(text) {
+function hasLocalHomePath(text) {
+  return POSIX_HOME_PATH_RE.test(text) || WIN_HOME_PATH_RE.test(text);
+}
+
+function hasSecretToken(text, allowDocPlaceholders = false) {
+  if (!allowDocPlaceholders) {
+    return SECRET_TOKEN_RE.test(text);
+  }
+  SECRET_TOKEN_GLOBAL_RE.lastIndex = 0;
+  let m;
+  while ((m = SECRET_TOKEN_GLOBAL_RE.exec(text)) !== null) {
+    if (!AWS_DOC_EXAMPLE_KEY_RE.test(m[0])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasUrlCredential(text, allowDocPlaceholders = false) {
+  if (!allowDocPlaceholders) {
+    return URL_CREDENTIAL_RE.test(text);
+  }
+  URL_CREDENTIAL_GLOBAL_RE.lastIndex = 0;
+  let m;
+  while ((m = URL_CREDENTIAL_GLOBAL_RE.exec(text)) !== null) {
+    const pass = m[1] ?? '';
+    if (!DOC_URL_PASS_PLACEHOLDER_RE.test(pass)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasEnvSecretAssignment(text, allowDocPlaceholders = false) {
   ENV_ASSIGN_RE.lastIndex = 0;
   let m;
   while ((m = ENV_ASSIGN_RE.exec(text)) !== null) {
@@ -596,27 +713,48 @@ function hasEnvSecretAssignment(text) {
     if (/^\d+$/.test(val)) {
       continue;
     }
+    if (
+      allowDocPlaceholders &&
+      (DOC_ENV_VALUE_PLACEHOLDER_RE.test(val) ||
+        DOC_ENV_RUNTIME_LOOKUP_RE.test(val) ||
+        DOC_ENV_SCHEMA_KEYWORD_RE.test(val))
+    ) {
+      continue;
+    }
     return true;
   }
   return false;
 }
 
+export function scanSensitiveLineRules(text, { allowDocPlaceholders = false } = {}) {
+  const str = String(text ?? '');
+  const rules = [];
+  if (hasLocalHomePath(str)) {
+    rules.push('local_home_path');
+  }
+  if (hasSecretToken(str, allowDocPlaceholders)) {
+    rules.push('secret_token');
+  }
+  if (
+    BEARER_TOKEN_RE.test(str) ||
+    BASIC_AUTH_RE.test(str) ||
+    hasUrlCredential(str, allowDocPlaceholders)
+  ) {
+    rules.push('bearer_auth');
+  }
+  if (PRIVATE_KEY_RE.test(str)) {
+    rules.push('private_key');
+  }
+  if (hasEnvSecretAssignment(str, allowDocPlaceholders)) {
+    rules.push('env_secret_assignment');
+  }
+  return rules;
+}
+
 function scanStringForRedaction(text, field, violations) {
   const loc = field || '(root)';
-  if (LOCAL_HOME_PATH_RE.test(text)) {
-    violations.push({ field: loc, rule: 'local_home_path' });
-  }
-  if (SECRET_TOKEN_RE.test(text)) {
-    violations.push({ field: loc, rule: 'secret_token' });
-  }
-  if (BEARER_TOKEN_RE.test(text) || BASIC_AUTH_RE.test(text) || URL_CREDENTIAL_RE.test(text)) {
-    violations.push({ field: loc, rule: 'bearer_auth' });
-  }
-  if (PRIVATE_KEY_RE.test(text)) {
-    violations.push({ field: loc, rule: 'private_key' });
-  }
-  if (hasEnvSecretAssignment(text)) {
-    violations.push({ field: loc, rule: 'env_secret_assignment' });
+  for (const rule of scanSensitiveLineRules(text, { allowDocPlaceholders: false })) {
+    violations.push({ field: loc, rule });
   }
 }
 

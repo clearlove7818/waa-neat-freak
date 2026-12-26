@@ -29,6 +29,10 @@ import {
   runVaultCapture,
   runVaultClose,
 } from '../scripts/vault-tool.mjs';
+import {
+  isCredentialFilePath,
+  isTestFixtureDirSegments,
+} from '../scripts/lib/core-guard.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(__filename), '..');
@@ -39,7 +43,7 @@ const CAN_ENFORCE_CHMOD =
   process.platform !== 'win32' &&
   (typeof process.getuid !== 'function' || process.getuid() !== 0);
 
-const ALL_29_DIAGNOSTIC_CODES = [
+const ALL_30_DIAGNOSTIC_CODES = [
   'BROKEN_LINK',
   'BROKEN_ANCHOR',
   'MISSING_BASELINE',
@@ -69,6 +73,7 @@ const ALL_29_DIAGNOSTIC_CODES = [
   'UNDATED_TEMPORAL_ASSERTION',
   'STALE_PACKAGE_SCRIPT',
   'STALE_CLI_FLAG',
+  'SENSITIVE_LITERAL_LEAK',
 ];
 
 const CHMOD_ONLY_CODES = new Set(['UNREADABLE_FILE', 'PROTECTED_RULE_UNSTATTABLE']);
@@ -203,7 +208,7 @@ function makeContractDoc(headerLines) {
 // T1: Protected Rules (9 Paths + Env Roots) & Credentials Zero-Read Guard
 // ============================================================================
 test('T1: 9 project rule paths, symlinked rule parents, env global roots & credentials are zero-read', () => {
-  assert.equal(TOOL_VERSION, '5.0.1');
+  assert.equal(TOOL_VERSION, '5.1.0');
   const tmp = makeTmpDir();
   try {
     writeFile(tmp, 'README.md', '# Clean Doc\n\nOK.\n');
@@ -847,7 +852,7 @@ test('T10: verify pre-write 5-condition gate, shared TODO gating, --after 3 view
 // T11: vault-tool.mjs Full Lifecycle (Init, Hard Redaction, Idempotency, Fault-Tolerance, Status, Close)
 // ============================================================================
 test('T11: vault-tool.mjs init, hard redaction, cross-session idempotency, malformed tolerance & atomic close', () => {
-  assert.equal(VAULT_TOOL_VERSION, '5.0.1');
+  assert.equal(VAULT_TOOL_VERSION, '5.1.0');
   assert.ok(renderTemplate('card').includes('格式: "规则素材卡/1"'));
   assert.ok(renderTemplate('evolution').includes('格式: "规则演进/1"'));
   assert.throws(() => renderTemplate('unknown-kind'), /Unknown template kind/);
@@ -1016,16 +1021,16 @@ test('T11: vault-tool.mjs init, hard redaction, cross-session idempotency, malfo
     assert.ok(cliTpl.stdout.includes('格式: "规则素材卡/1"'));
     const cliVer = runCli(VAULT_TOOL, ['--version']);
     assert.equal(cliVer.status, 0);
-    assert.equal(cliVer.stdout.trim(), '5.0.1');
+    assert.equal(cliVer.stdout.trim(), '5.1.0');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
 // ============================================================================
-// T12: Repository Self-Consistency Gate (15 Files, 0 /Users/, 29 Codes Doc Parity, Map-Tree Self-Check)
+// T12: Repository Self-Consistency Gate (15 Files, 0 /Users/, 30 Codes Doc Parity, Map-Tree Self-Check)
 // ============================================================================
-test('T12: waa-neat-freak v5.0.1 repo has exact 15 files, 0 /Users/ leaks, 29-code doc parity & map_tree self-check', () => {
+test('T12: waa-neat-freak v5.1.0 repo has exact 15 files, 0 /Users/ leaks, 30-code doc parity & map_tree self-check', () => {
   const expectedFiles = [
     'LICENSE',
     'README.md',
@@ -1069,7 +1074,7 @@ test('T12: waa-neat-freak v5.0.1 repo has exact 15 files, 0 /Users/ leaks, 29-co
   assert.ok(skillMd.includes('disable-model-invocation: true'));
   assert.ok(skillMd.includes('MANUAL-ONLY.'));
   assert.ok(skillMd.includes('UPGRADE.md'));
-  assert.ok(skillMd.includes('version: "5.0.1"'));
+  assert.ok(skillMd.includes('version: "5.1.0"'));
 
   const openaiYaml = fs.readFileSync(path.join(REPO_ROOT, 'agents', 'openai.yaml'), 'utf8');
   assert.ok(openaiYaml.includes('allow_implicit_invocation: false'));
@@ -1084,14 +1089,14 @@ test('T12: waa-neat-freak v5.0.1 repo has exact 15 files, 0 /Users/ leaks, 29-co
   const baselineMd = fs.readFileSync(path.join(REPO_ROOT, 'UPSTREAM-BASELINE.md'), 'utf8');
   assert.ok(upgradeMd.includes('neat-freak') && upgradeMd.includes('KKKKhazix/khazix-skills'));
   assert.ok(
-    baselineMd.includes('e9a59f44cf255b2397392a37433be78f524171bd') &&
+    baselineMd.includes('ccc441b85914c02d72455ab00bbe0e79b755dcb3') &&
       baselineMd.includes('~/.cc-switch/skills/neat-freak'),
   );
 
-  // Exact 29/29 diagnostic codes documented in references/proposal-and-gate.md table
+  // Exact 30/30 diagnostic codes documented in references/proposal-and-gate.md table
   const gateMd = fs.readFileSync(path.join(REPO_ROOT, 'references', 'proposal-and-gate.md'), 'utf8');
   const tableCodes = [...gateMd.matchAll(/^\|\s*`([A-Z0-9_]+)`\s*\|/gm)].map((m) => m[1]);
-  assert.deepEqual([...tableCodes].sort(), [...ALL_29_DIAGNOSTIC_CODES].sort());
+  assert.deepEqual([...tableCodes].sort(), [...ALL_30_DIAGNOSTIC_CODES].sort());
 
   // Self-check repo with doc-tool.mjs check + inventory (portable under protected global roots)
   const verifyRepoTree = (dir) => {
@@ -1806,9 +1811,9 @@ test('T15: verify, freeze & sense enforce SHA validation, unauthorized writes, h
 });
 
 // ============================================================================
-// T16: Markdown, BOM, --scope, v5.0 Anti-Lie Checks & 29/29 Runtime Diagnostic Code Proof
+// T16: Markdown, BOM, --scope, v5.0 Anti-Lie Checks & 30/30 Runtime Diagnostic Code Proof
 // ============================================================================
-test('T16: Markdown/BOM/--scope/v5.0 anti-lie checks & runtime proof all 29 diagnostic codes are emitted', () => {
+test('T16: Markdown/BOM/--scope/v5.0 anti-lie checks & runtime proof all 30 diagnostic codes are emitted', () => {
   const tmp = makeTmpDir('waa-nf-md-v5-');
   try {
     // 1) GFM footnote, link titles, parens path, badge links, HTML comments, line-initial inline triple backticks, BOM
@@ -2009,10 +2014,16 @@ test('T16: Markdown/BOM/--scope/v5.0 anti-lie checks & runtime proof all 29 diag
       });
     }
 
-    // 7) Runtime proof: ALL 29 diagnostic codes genuinely emitted by runCheck
+    const leakProbeDir = path.join(tmp, 'sensitive-probe');
+    writeFile(leakProbeDir, 'leak.md', '# Probe\nLocal path /Users/alice/dev/a.md must warn.\n');
+    const leakProbeChk = checkAndTrack({ targetDir: leakProbeDir });
+    assert.equal(leakProbeChk.exitCode, 0);
+    assert.ok(leakProbeChk.result.warnings.some((w) => w.code === 'SENSITIVE_LITERAL_LEAK'));
+
+    // 7) Runtime proof: ALL 30 diagnostic codes genuinely emitted by runCheck
     const requiredRuntime = CAN_ENFORCE_CHMOD
-      ? ALL_29_DIAGNOSTIC_CODES
-      : ALL_29_DIAGNOSTIC_CODES.filter((c) => !CHMOD_ONLY_CODES.has(c));
+      ? ALL_30_DIAGNOSTIC_CODES
+      : ALL_30_DIAGNOSTIC_CODES.filter((c) => !CHMOD_ONLY_CODES.has(c));
     const missingRuntime = requiredRuntime.filter((c) => !observedCheckCodes.has(c));
     assert.deepEqual(missingRuntime, [], `Diagnostic codes never emitted at runtime: ${missingRuntime.join(', ')}`);
   } finally {
@@ -2559,10 +2570,10 @@ test('T19: strict CLI exits 64 on unknown/swallowed/prototype args (0 stray dirs
     // 1) --version on both tools
     const docVer = runCli(DOC_TOOL, ['--version']);
     assert.equal(docVer.status, 0);
-    assert.equal(docVer.stdout.trim(), '5.0.1');
+    assert.equal(docVer.stdout.trim(), '5.1.0');
     const vaultVer = runCli(VAULT_TOOL, ['--version']);
     assert.equal(vaultVer.status, 0);
-    assert.equal(vaultVer.stdout.trim(), '5.0.1');
+    assert.equal(vaultVer.stdout.trim(), '5.1.0');
 
     // 2) Unknown flags, flag-swallowing, prototype commands -> exit 64 & 0 stray dirs
     const badCliCases = [
@@ -3728,6 +3739,720 @@ test('T22: v5.0.1 Agy live-run hardening', () => {
     const dupDropC2Res = runVerify({ targetDir: r2Ws, lock: dupDropC2Lock });
     assert.equal(dupDropC2Res.exitCode, 1);
     assert.equal(dupDropC2Res.result.error_code, 'INPUT_INVALID');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// T23: v5.1.0 Upstream v4.0.1 Full Gap Closure, Unified Guards, Sensitive Leak Advisory & Audit-Rules Upgrades
+// ============================================================================
+test('T23: v5.1.0 upstream v4.0.1 full gap closure, unified guards, sensitive leak advisory & audit-rules upgrades', () => {
+  const tmp = makeTmpDir('waa-neat-t23-');
+  const withChmodMany = (targets, mode, fn) => {
+    if (!CAN_ENFORCE_CHMOD) {
+      return fn();
+    }
+    const saved = targets.map((p) => ({ p, origMode: fs.statSync(p).mode & 0o777 }));
+    for (const { p } of saved) {
+      fs.chmodSync(p, mode);
+    }
+    try {
+      return fn();
+    } finally {
+      for (let i = saved.length - 1; i >= 0; i--) {
+        try {
+          fs.chmodSync(saved[i].p, saved[i].origMode || 0o755);
+        } catch {
+          // ignore cleanup error
+        }
+      }
+    }
+  };
+
+  try {
+    // ------------------------------------------------------------------
+    // 1) R1 & R2 Expanded Zero-Read Rule Wall + Unified isCredentialFilePath (secrets.toml)
+    // ------------------------------------------------------------------
+    assert.equal(isCredentialFilePath('secrets.toml'), true);
+    assert.equal(isCredentialFilePath('/any/dir/secrets.env'), true);
+    assert.equal(isCredentialFilePath('secrets.txt'), true);
+    assert.equal(isCredentialFilePath('.env.example'), false);
+    assert.equal(isCredentialFilePath('README.md'), false);
+
+    const r12Ws = path.join(tmp, 'r12-ws');
+    const r12Clean = writeFile(r12Ws, 'README.md', '# Clean Doc\nSafe.\n');
+    const r12RuleRelPaths = [
+      'AGENTS.local.md',
+      '.windsurfrules',
+      '.qoder/rules/a.md',
+      '.trae/rules/b.md',
+      '.iflow/c.md',
+      '.codebuddy/d.md',
+    ];
+    const r12RuleAbsPaths = r12RuleRelPaths.map((rel) => writeFile(r12Ws, rel, '# secret rule\n'));
+    const secretsTomlAbs = writeFile(r12Ws, 'secrets.toml', 'api_key = "never-read-toml-secret"\n');
+    const r12AllProtAbs = [...r12RuleAbsPaths, secretsTomlAbs];
+    const r12AllProtRel = [...r12RuleRelPaths, 'secrets.toml'];
+    const r12Vault = path.join(tmp, 'r12-vault');
+    assert.equal(runVaultInit(r12Vault).exitCode, 0);
+
+    withChmodMany(r12AllProtAbs, 0o000, () => {
+      const inv = runInventory({ targetDir: r12Ws });
+      assert.equal(inv.exitCode, 0);
+      assert.deepEqual(inv.result.docs.map((d) => d.path), ['README.md']);
+      assert.equal(inv.result.excluded_rule_count, 7);
+
+      const chk = checkAndTrack({ targetDir: r12Ws });
+      assert.equal(chk.exitCode, 0);
+      assert.equal(chk.result.verdict, 'full_pass');
+      assert.equal(chk.result.scanned_doc_count, 1);
+      assert.equal(chk.result.excluded_rule_count, 7);
+      assert.equal(chk.result.errors.length, 0);
+      assert.equal(chk.result.warnings.length, 0);
+
+      const snap = runSnapshot([...r12AllProtAbs, r12Clean]);
+      const byInput = Object.fromEntries(snap.result.files.map((f) => [f.input, f]));
+      for (const p of r12AllProtAbs) {
+        assert.equal(byInput[p].protected_rule_refused, true, `snapshot must refuse ${p}`);
+        assert.equal(byInput[p].readable, false, `snapshot must not read ${p}`);
+        assert.equal(byInput[p].sha256_12, null, `snapshot must emit null sha for ${p}`);
+        assert.equal(byInput[p].error, undefined, `snapshot must never open ${p}`);
+      }
+      assert.equal(byInput[r12Clean].protected_rule_refused, false);
+      assert.equal(byInput[r12Clean].readable, true);
+
+      for (const rel of r12AllProtRel) {
+        const frzTgt = runFreeze({
+          targetDir: r12Ws,
+          planData: {
+            project: 'r12-t',
+            items: [{ id: 'C1', title: 'prot target', targets: [rel], evidences: ['口述依据'] }],
+          },
+        });
+        assert.equal(frzTgt.exitCode, 1, `freeze target must refuse ${rel}`);
+        assert.equal(frzTgt.result.error_code, 'PROTECTED_RULE_TARGET');
+
+        const frzEv = runFreeze({
+          targetDir: r12Ws,
+          planData: {
+            project: 'r12-e',
+            items: [{ id: 'C1', title: 'prot ev', targets: ['README.md'], evidences: [rel] }],
+          },
+        });
+        assert.equal(frzEv.exitCode, 1, `freeze evidence must refuse ${rel}`);
+        assert.equal(frzEv.result.error_code, 'PROTECTED_RULE_TARGET');
+      }
+
+      for (const initTarget of [
+        path.join(r12Ws, 'AGENTS.local.md'),
+        path.join(r12Ws, '.windsurfrules'),
+        path.join(r12Ws, '.qoder', 'vault'),
+        path.join(r12Ws, '.trae', 'vault'),
+        path.join(r12Ws, '.iflow', 'vault'),
+        path.join(r12Ws, '.codebuddy', 'vault'),
+      ]) {
+        const vInit = runVaultInit(initTarget, { configDir: path.join(tmp, 'r12-cfg') });
+        assert.equal(vInit.exitCode, 1, `vault init must refuse ${initTarget}`);
+        assert.equal(vInit.error_code, 'PROTECTED_PATH');
+      }
+
+      const auditCred = runVaultStatus({
+        vault: r12Vault,
+        auditRules: true,
+        ruleFiles: [secretsTomlAbs],
+      });
+      assert.equal(auditCred.exitCode, 0);
+      assert.equal(auditCred.rule_audit.audited_files.length, 0);
+      assert.equal(auditCred.rule_audit.refused_files.length, 1);
+      assert.equal(auditCred.rule_audit.refused_files[0].reason, 'credential_file_refused');
+      assert.equal(path.basename(auditCred.rule_audit.refused_files[0].path), 'secrets.toml');
+    });
+
+    // Also chmod 0o000 the 4 new protected directories directly (zero readdir/stat)
+    const r12NewDirs = ['.qoder', '.trae', '.iflow', '.codebuddy'];
+    withChmodMany(
+      r12NewDirs.map((d) => path.join(r12Ws, d)),
+      0o000,
+      () => {
+        const dirChk = checkAndTrack({ targetDir: r12Ws });
+        assert.equal(dirChk.exitCode, 0);
+        assert.equal(dirChk.result.verdict, 'full_pass');
+        assert.equal(dirChk.result.scanned_doc_count, 1);
+        assert.equal(dirChk.result.excluded_rule_count, 7);
+
+        for (const dirRel of r12NewDirs) {
+          const blk = checkAndTrack({ targetDir: path.join(r12Ws, dirRel) });
+          assert.equal(blk.exitCode, 1);
+          assert.equal(blk.result.verdict, 'blocked');
+          assert.equal(blk.result.warnings[0].code, 'PROTECTED_RULE_TARGET');
+
+          const blkScope = checkAndTrack({ targetDir: r12Ws, scope: dirRel });
+          assert.equal(blkScope.exitCode, 1);
+          assert.equal(blkScope.result.warnings[0].code, 'PROTECTED_RULE_TARGET');
+        }
+      },
+    );
+
+    // ------------------------------------------------------------------
+    // 2) R3 & R4 & Symlinked Rules in vault-tool.mjs --audit-rules (+/-1 line boundary)
+    // ------------------------------------------------------------------
+    const r34IsoHome = path.join(tmp, 'r34-home');
+    const r34HomeRule = writeFile(r34IsoHome, 'shared/global-rule.md', '# Global Rule\nKeep concise.\n');
+    const r34Env = { ...process.env, HOME: r34IsoHome };
+
+    const r34Root = path.join(tmp, 'r34-root');
+    const claude200Lines = [
+      '# Project Claude Rules',
+      'Dead ref [missing](./missing-rule-ref.md).',
+      ...Array.from({ length: 198 }, (_, i) => `- rule line ${i + 3}`),
+    ];
+    assert.equal(claude200Lines.length, 200);
+    writeFile(r34Root, '.claude/CLAUDE.md', `${claude200Lines.join('\n')}\n`);
+    writeFile(r34Root, '.cursor/rules/api.mdc', '# API Rule\nValidate inputs.\n');
+    writeFile(r34Root, '.claude/shared-rule.md', '# Shared Rule\nConsistent contracts.\n');
+    fs.mkdirSync(path.join(r34Root, '.claude', 'rules'), { recursive: true });
+    fs.symlinkSync('../shared-rule.md', path.join(r34Root, '.claude', 'rules', 'linked.md'));
+    fs.symlinkSync(r34HomeRule, path.join(r34Root, '.claude', 'rules', 'home-linked.md'));
+    writeFile(r34Root, '.cursor/rules/note.txt', 'plain text not markdown\n');
+    fs.symlinkSync('note.txt', path.join(r34Root, '.cursor', 'rules', 'bad.mdc'));
+
+    const audit200 = runVaultStatus({
+      vault: r12Vault,
+      auditRules: true,
+      ruleRoot: r34Root,
+      env: r34Env,
+    });
+    assert.equal(audit200.exitCode, 0);
+    assert.equal(audit200.rule_audit.over_budget_count, 0);
+    assert.equal(audit200.rule_audit.dead_path_count, 1);
+
+    const dotClaude200 = audit200.rule_audit.audited_files.find((f) => f.path.endsWith('/.claude/CLAUDE.md'));
+    assert.ok(dotClaude200, '.claude/CLAUDE.md must be auto-discovered and audited');
+    assert.equal(dotClaude200.lines, 200);
+    assert.equal(dotClaude200.budget_kind, 'lines');
+    assert.equal(dotClaude200.budget_limit, 200);
+    assert.equal(dotClaude200.over_budget, false);
+    assert.deepEqual(dotClaude200.dead_path_refs, ['./missing-rule-ref.md']);
+    assert.equal(dotClaude200.is_symlink, false);
+    assert.equal(dotClaude200.symlink_target, null);
+
+    const apiMdc = audit200.rule_audit.audited_files.find((f) => f.path.endsWith('/.cursor/rules/api.mdc'));
+    assert.ok(apiMdc, '.cursor/rules/api.mdc must be audited');
+    assert.equal(apiMdc.over_budget, false);
+    assert.equal(apiMdc.is_symlink, false);
+    assert.equal(apiMdc.symlink_target, null);
+
+    const linkedMd = audit200.rule_audit.audited_files.find((f) => f.path.endsWith('/.claude/rules/linked.md'));
+    assert.ok(linkedMd, 'symlinked .claude/rules/linked.md must be audited');
+    assert.equal(linkedMd.is_symlink, true);
+    assert.equal(linkedMd.symlink_target, '../shared-rule.md');
+
+    const homeLinkedMd = audit200.rule_audit.audited_files.find((f) =>
+      f.path.endsWith('/.claude/rules/home-linked.md'),
+    );
+    assert.ok(homeLinkedMd, 'symlinked .claude/rules/home-linked.md must be audited');
+    assert.equal(homeLinkedMd.is_symlink, true);
+    assert.equal(homeLinkedMd.symlink_target, '~/shared/global-rule.md');
+    assert.equal(homeLinkedMd.symlink_target.includes(r34IsoHome), false);
+
+    const badMdcRefused = audit200.rule_audit.refused_files.find((r) => r.path.endsWith('/.cursor/rules/bad.mdc'));
+    assert.ok(badMdcRefused, 'bad.mdc -> note.txt must be refused');
+    assert.equal(badMdcRefused.reason, 'non_markdown_file');
+    assert.equal(badMdcRefused.is_symlink, true);
+    assert.equal(badMdcRefused.symlink_target, 'note.txt');
+
+    // +1 line boundary: 201 lines triggers over_budget: true
+    writeFile(r34Root, '.claude/CLAUDE.md', `${[...claude200Lines, '- rule line 201'].join('\n')}\n`);
+    const audit201 = runVaultStatus({
+      vault: r12Vault,
+      auditRules: true,
+      ruleRoot: r34Root,
+      env: r34Env,
+    });
+    assert.equal(audit201.exitCode, 0);
+    assert.equal(audit201.rule_audit.over_budget_count, 1);
+    const dotClaude201 = audit201.rule_audit.audited_files.find((f) => f.path.endsWith('/.claude/CLAUDE.md'));
+    assert.equal(dotClaude201.lines, 201);
+    assert.equal(dotClaude201.over_budget, true);
+
+    // ------------------------------------------------------------------
+    // 3) R9 coexistence_warnings (positive, fenced counterexample, symlink, @imports & cross-repo)
+    // ------------------------------------------------------------------
+    const r9PosRoot = path.join(tmp, 'r9-pos-root');
+    writeFile(r9PosRoot, 'CLAUDE.md', '# Claude\nStandalone instructions.\n');
+    writeFile(r9PosRoot, 'AGENTS.md', '# Agents\nStandalone instructions.\n');
+    const stR9PosRoot = runVaultStatus({ vault: r12Vault, auditRules: true, ruleRoot: r9PosRoot });
+    assert.equal(stR9PosRoot.rule_audit.coexistence_warnings.length, 1);
+    assert.equal(stR9PosRoot.rule_audit.coexistence_warnings[0].code, 'CLAUDE_AGENTS_UNLINKED_COEXISTENCE');
+    assert.ok(stR9PosRoot.rule_audit.coexistence_warnings[0].claude_files[0].endsWith('/CLAUDE.md'));
+    assert.ok(stR9PosRoot.rule_audit.coexistence_warnings[0].agents_file.endsWith('/AGENTS.md'));
+
+    const r9PosDot = path.join(tmp, 'r9-pos-dot');
+    writeFile(r9PosDot, '.claude/CLAUDE.md', '# Dot Claude\nStandalone.\n');
+    writeFile(r9PosDot, 'AGENTS.md', '# Agents\nStandalone.\n');
+    const stR9PosDot = runVaultStatus({ vault: r12Vault, auditRules: true, ruleRoot: r9PosDot });
+    assert.equal(stR9PosDot.rule_audit.coexistence_warnings.length, 1);
+    assert.equal(stR9PosDot.rule_audit.coexistence_warnings[0].code, 'CLAUDE_AGENTS_UNLINKED_COEXISTENCE');
+    assert.ok(stR9PosDot.rule_audit.coexistence_warnings[0].claude_files[0].endsWith('/.claude/CLAUDE.md'));
+
+    // Counterexample: fenced @AGENTS.md must NOT suppress coexistence warning
+    const r9Fence = path.join(tmp, 'r9-fence');
+    writeFile(r9Fence, 'CLAUDE.md', '# Claude\nExample only:\n```markdown\n@AGENTS.md\n```\nInline `@AGENTS.md`.\n');
+    writeFile(r9Fence, 'AGENTS.md', '# Agents\nReal rules.\n');
+    const stR9Fence = runVaultStatus({ vault: r12Vault, auditRules: true, ruleRoot: r9Fence });
+    assert.equal(stR9Fence.rule_audit.coexistence_warnings.length, 1);
+    assert.equal(stR9Fence.rule_audit.coexistence_warnings[0].code, 'CLAUDE_AGENTS_UNLINKED_COEXISTENCE');
+
+    // Neg 1: symlink CLAUDE.md -> AGENTS.md emits 0 warnings
+    const r9Sym = path.join(tmp, 'r9-sym');
+    writeFile(r9Sym, 'AGENTS.md', '# Shared Agents Rules\nUnified.\n');
+    fs.symlinkSync('./AGENTS.md', path.join(r9Sym, 'CLAUDE.md'));
+    const stR9Sym = runVaultStatus({ vault: r12Vault, auditRules: true, ruleRoot: r9Sym });
+    assert.equal(stR9Sym.rule_audit.coexistence_warnings.length, 0);
+
+    // Neg 2a: CLAUDE.md with @AGENTS.md emits 0 warnings
+    const r9ImpBare = path.join(tmp, 'r9-imp-bare');
+    writeFile(r9ImpBare, 'CLAUDE.md', '# Claude\n@AGENTS.md\n');
+    writeFile(r9ImpBare, 'AGENTS.md', '# Agents\nShared.\n');
+    const stR9ImpBare = runVaultStatus({ vault: r12Vault, auditRules: true, ruleRoot: r9ImpBare });
+    assert.equal(stR9ImpBare.rule_audit.coexistence_warnings.length, 0);
+
+    // Neg 2b: CLAUDE.md with @./AGENTS.md emits 0 warnings
+    const r9ImpDot = path.join(tmp, 'r9-imp-dot');
+    writeFile(r9ImpDot, 'CLAUDE.md', '# Claude\nSee @./AGENTS.md for shared policy.\n');
+    writeFile(r9ImpDot, 'AGENTS.md', '# Agents\nShared.\n');
+    const stR9ImpDot = runVaultStatus({ vault: r12Vault, auditRules: true, ruleRoot: r9ImpDot });
+    assert.equal(stR9ImpDot.rule_audit.coexistence_warnings.length, 0);
+
+    // Neg 2c: .claude/CLAUDE.md with @../AGENTS.md emits 0 warnings
+    const r9ImpParent = path.join(tmp, 'r9-imp-parent');
+    writeFile(r9ImpParent, '.claude/CLAUDE.md', '# Dot Claude\n@../AGENTS.md\n');
+    writeFile(r9ImpParent, 'AGENTS.md', '# Agents\nShared.\n');
+    const stR9ImpParent = runVaultStatus({ vault: r12Vault, auditRules: true, ruleRoot: r9ImpParent });
+    assert.equal(stR9ImpParent.rule_audit.coexistence_warnings.length, 0);
+
+    // Neg 3: two separate repos via --rule-file emit 0 warnings
+    const r9RepoA = writeFile(tmp, 'r9-repo-a/CLAUDE.md', '# Repo A Claude\n');
+    const r9RepoB = writeFile(tmp, 'r9-repo-b/AGENTS.md', '# Repo B Agents\n');
+    const stR9Cross = runVaultStatus({
+      vault: r12Vault,
+      auditRules: true,
+      ruleFiles: [r9RepoA, r9RepoB],
+    });
+    assert.equal(stR9Cross.rule_audit.audited_files.length, 2);
+    assert.equal(stR9Cross.rule_audit.coexistence_warnings.length, 0);
+
+    const cliR9Cross = runCli(VAULT_TOOL, [
+      'status',
+      '--vault',
+      r12Vault,
+      '--audit-rules',
+      '--rule-file',
+      r9RepoA,
+      '--rule-file',
+      r9RepoB,
+      '--json',
+    ]);
+    assert.equal(cliR9Cross.status, 0);
+    assert.equal(JSON.parse(cliR9Cross.stdout).rule_audit.coexistence_warnings.length, 0);
+
+    // ------------------------------------------------------------------
+    // 4) R5 *.md(x).(bak|orig) Stale Copy Detection & Zero-Read Protected Stem Guard
+    // ------------------------------------------------------------------
+    const r5Ws = path.join(tmp, 'r5-ws');
+    writeFile(r5Ws, 'README.md', '# Active Doc\nClean.\n');
+    writeFile(r5Ws, 'README.md.bak', '# Old Backup\n[broken](./nope.md)\n');
+    writeFile(r5Ws, 'docs/guide.mdx.orig', '# Old Guide\n[broken](./nope.md)\n');
+    const r5ProtBaks = [
+      writeFile(r5Ws, 'AGENTS.md.bak', '# protected backup\n'),
+      writeFile(r5Ws, 'AGENTS.local.md.orig', '# protected orig\n'),
+      writeFile(r5Ws, '.env.bak', 'OPENAI_API_KEY=sk-neverread1234567890\n'),
+    ];
+
+    withChmodMany(r5ProtBaks, 0o000, () => {
+      const invR5 = runInventory({ targetDir: r5Ws });
+      assert.equal(invR5.exitCode, 0);
+      assert.equal(invR5.result.scanned_doc_count, 1);
+      assert.deepEqual(invR5.result.stale_copy_candidates, ['README.md.bak', 'docs/guide.mdx.orig']);
+      assert.equal(invR5.result.excluded_rule_count, 3);
+
+      const senseR5 = runSense({ targetDir: r5Ws });
+      assert.equal(senseR5.exitCode, 0);
+      assert.equal(senseR5.result.scanned_doc_count, 1);
+      assert.deepEqual(senseR5.result.stale_copy_candidates, ['README.md.bak', 'docs/guide.mdx.orig']);
+
+      const chkR5 = checkAndTrack({ targetDir: r5Ws });
+      assert.equal(chkR5.exitCode, 0);
+      assert.equal(chkR5.result.verdict, 'full_pass');
+      assert.equal(chkR5.result.scanned_doc_count, 1);
+      assert.equal(chkR5.result.excluded_rule_count, 3);
+      assert.equal(chkR5.result.errors.length, 0);
+    });
+
+    // ------------------------------------------------------------------
+    // 5) R6 Broken .md Symlinks (UNREADABLE_FILE + All 5 Negative Guards)
+    // ------------------------------------------------------------------
+    const r6PosWs = path.join(tmp, 'r6-pos');
+    writeFile(r6PosWs, 'README.md', '# Active\nOK.\n');
+    fs.mkdirSync(path.join(r6PosWs, 'docs'), { recursive: true });
+    fs.symlinkSync('./missing.md', path.join(r6PosWs, 'docs', 'broken.md'));
+
+    const chkR6Pos = checkAndTrack({ targetDir: r6PosWs });
+    assert.equal(chkR6Pos.exitCode, 1);
+    assert.equal(chkR6Pos.result.verdict, 'failed');
+    const brokenSymErr = chkR6Pos.result.errors.find(
+      (e) => e.code === 'UNREADABLE_FILE' && e.file === 'docs/broken.md',
+    );
+    assert.ok(brokenSymErr, 'broken .md symlink must trigger UNREADABLE_FILE');
+    assert.ok(brokenSymErr.message.includes('BROKEN_SYMLINK'));
+
+    const invR6Pos = runInventory({ targetDir: r6PosWs });
+    assert.equal(invR6Pos.exitCode, 0);
+    assert.equal(invR6Pos.result.unreadable_files.length, 1);
+    assert.equal(invR6Pos.result.unreadable_files[0].path, 'docs/broken.md');
+    assert.ok(invR6Pos.result.unreadable_files[0].error.includes('BROKEN_SYMLINK'));
+
+    const r6NegWs = path.join(tmp, 'r6-neg');
+    writeFile(r6NegWs, 'README.md', '# Active\nOK.\n');
+    fs.mkdirSync(path.join(r6NegWs, 'docs'), { recursive: true });
+    fs.symlinkSync('./AGENTS.local.md', path.join(r6NegWs, 'docs', 'prot.md'));
+    fs.symlinkSync('../../outside-missing.md', path.join(r6NegWs, 'docs', 'esc.md'));
+    fs.symlinkSync('../node_modules/pkg/missing.md', path.join(r6NegWs, 'docs', 'ign.md'));
+    fs.symlinkSync('../tests/fixtures/missing.md', path.join(r6NegWs, 'docs', 'fixt.md'));
+    fs.symlinkSync('../过程文件/missing.md', path.join(r6NegWs, 'docs', 'arch.md'));
+    fs.symlinkSync('./missing.txt', path.join(r6NegWs, 'docs', 'nonmd.md'));
+
+    const chkR6Neg = checkAndTrack({ targetDir: r6NegWs });
+    assert.equal(chkR6Neg.exitCode, 0, JSON.stringify(chkR6Neg.result.errors));
+    assert.equal(chkR6Neg.result.verdict, 'full_pass');
+    assert.equal(chkR6Neg.result.errors.filter((e) => e.code === 'UNREADABLE_FILE').length, 0);
+    assert.equal(chkR6Neg.result.scanned_doc_count, 1);
+    assert.ok(chkR6Neg.result.excluded_rule_count >= 1);
+
+    const invR6Neg = runInventory({ targetDir: r6NegWs });
+    assert.equal(invR6Neg.exitCode, 0);
+    assert.equal(invR6Neg.result.unreadable_files.length, 0);
+
+    // ------------------------------------------------------------------
+    // 6) R7 & R8 Test-Fixture & Sibling-Manifest vendor/target Pruning
+    // ------------------------------------------------------------------
+    assert.equal(isTestFixtureDirSegments(['__fixtures__']), true);
+    assert.equal(isTestFixtureDirSegments(['tests', 'fixtures']), true);
+    assert.equal(isTestFixtureDirSegments(['test', 'fixtures']), true);
+    assert.equal(isTestFixtureDirSegments(['__tests__', 'fixtures']), true);
+    assert.equal(isTestFixtureDirSegments(['spec', 'fixtures']), true);
+    assert.equal(isTestFixtureDirSegments(['specs', 'fixtures']), true);
+    assert.equal(isTestFixtureDirSegments(['examples']), false);
+    assert.equal(isTestFixtureDirSegments(['samples']), false);
+    assert.equal(isTestFixtureDirSegments(['docs', 'fixtures']), false);
+
+    const r78PosWs = path.join(tmp, 'r78-pos');
+    writeFile(r78PosWs, 'README.md', '# Clean\nOK.\n');
+    writeFile(r78PosWs, '__fixtures__/bad.md', '# Bad\n[broken](./nope.md)\n');
+    writeFile(r78PosWs, 'tests/fixtures/bad.md', '# Bad\n[broken](./nope.md)\n');
+    writeFile(r78PosWs, 'test/fixtures/bad.md', '# Bad\n[broken](./nope.md)\n');
+    writeFile(r78PosWs, '__tests__/fixtures/bad.md', '# Bad\n[broken](./nope.md)\n');
+    writeFile(r78PosWs, 'services/go/go.mod', 'module example.com/svc\n');
+    writeFile(r78PosWs, 'services/go/vendor/dep/bad.md', '# Bad\n[broken](./nope.md)\n');
+    writeFile(r78PosWs, 'crates/rs/Cargo.toml', '[package]\nname = "rs"\n');
+    writeFile(r78PosWs, 'crates/rs/target/doc/bad.md', '# Bad\n[broken](./nope.md)\n');
+
+    const chkR78Pos = checkAndTrack({ targetDir: r78PosWs });
+    assert.equal(chkR78Pos.exitCode, 0, JSON.stringify(chkR78Pos.result.errors));
+    assert.equal(chkR78Pos.result.verdict, 'full_pass');
+    assert.equal(chkR78Pos.result.scanned_doc_count, 1);
+    assert.equal(chkR78Pos.result.errors.length, 0);
+
+    const r78NegWs = path.join(tmp, 'r78-neg');
+    writeFile(r78NegWs, 'README.md', '# Clean\nOK.\n');
+    writeFile(r78NegWs, 'examples/bad.md', '# Example\n[broken](./nope.md)\n');
+    writeFile(r78NegWs, 'samples/bad.md', '# Sample\n[broken](./nope.md)\n');
+    writeFile(r78NegWs, 'docs/fixtures/bad.md', '# Doc Fixture\n[broken](./nope.md)\n');
+    writeFile(r78NegWs, 'docs/vendor/api.md', '# Vendor Docs\n[broken](./nope.md)\n');
+    writeFile(r78NegWs, 'docs/target/arch.md', '# Target Docs\n[broken](./nope.md)\n');
+
+    const chkR78Neg = checkAndTrack({ targetDir: r78NegWs });
+    assert.equal(chkR78Neg.exitCode, 1);
+    assert.equal(chkR78Neg.result.verdict, 'failed');
+    assert.equal(chkR78Neg.result.scanned_doc_count, 6);
+    const brokenFiles = chkR78Neg.result.errors
+      .filter((e) => e.code === 'BROKEN_LINK')
+      .map((e) => e.file)
+      .sort();
+    assert.deepEqual(brokenFiles, [
+      'docs/fixtures/bad.md',
+      'docs/target/arch.md',
+      'docs/vendor/api.md',
+      'examples/bad.md',
+      'samples/bad.md',
+    ]);
+
+    // ------------------------------------------------------------------
+    // 7) SENSITIVE_LITERAL_LEAK (30th Diagnostic Code, Advisory + Zero Raw Echo)
+    // ------------------------------------------------------------------
+    const leakPosWs = path.join(tmp, 'leak-pos');
+    const rawSecrets = [
+      '/Users/alice/dev/a.md',
+      'sk-proj-1234567890abcdef123456',
+      'RealPass9876',
+      'real_secret_987654',
+      'OPENSSH PRIVATE KEY',
+    ];
+    writeFile(
+      leakPosWs,
+      'leaky.md',
+      [
+        '# Leaky Doc',
+        'Local file reference: /Users/alice/dev/a.md in prose.',
+        '```bash',
+        'export KEY=sk-proj-1234567890abcdef123456',
+        '```',
+        'DB URL: postgres://admin:RealPass9876@db.prod.internal:5432/app',
+        'OPENAI_API_KEY="real_secret_987654"',
+        '```pem',
+        '-----BEGIN OPENSSH PRIVATE KEY-----',
+        '```',
+      ].join('\n'),
+    );
+
+    const chkLeakPos = checkAndTrack({ targetDir: leakPosWs });
+    assert.equal(chkLeakPos.exitCode, 0);
+    assert.equal(chkLeakPos.result.verdict, 'full_pass');
+    assert.equal(chkLeakPos.result.errors.length, 0);
+    const leakWarns = chkLeakPos.result.warnings.filter((w) => w.code === 'SENSITIVE_LITERAL_LEAK');
+    assert.equal(leakWarns.length, 5, `Expected 5 SENSITIVE_LITERAL_LEAK warnings, got: ${JSON.stringify(leakWarns)}`);
+    for (const rule of ['local_home_path', 'secret_token', 'bearer_auth', 'env_secret_assignment', 'private_key']) {
+      assert.ok(
+        leakWarns.some((w) => w.message.includes(`rule: ${rule}`)),
+        `Expected SENSITIVE_LITERAL_LEAK warning for rule ${rule}`,
+      );
+    }
+    const allWarnText = leakWarns.map((w) => w.message).join('\n');
+    for (const secret of rawSecrets) {
+      assert.equal(allWarnText.includes(secret), false, `Warning message must never echo raw secret: ${secret}`);
+    }
+
+    const leakNegWs = path.join(tmp, 'leak-neg');
+    writeFile(
+      leakNegWs,
+      'safe.md',
+      [
+        '# Safe Doc Examples',
+        '<!-- /Users/alice/comment-only/ignored.md -->',
+        '```env',
+        'OPENAI_API_KEY="YOUR_API_KEY_HERE"',
+        'OPENAI_API_KEY="<your-key>"',
+        'DATABASE_URL=postgres://user:password@localhost:5432/app',
+        'AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE',
+        'max_tokens=16384',
+        '```',
+        'Home-relative path ~/Documents/app.md is safe.',
+      ].join('\n'),
+    );
+
+    const chkLeakNeg = checkAndTrack({ targetDir: leakNegWs });
+    assert.equal(chkLeakNeg.exitCode, 0);
+    assert.equal(chkLeakNeg.result.verdict, 'full_pass');
+    assert.equal(
+      chkLeakNeg.result.warnings.filter((w) => w.code === 'SENSITIVE_LITERAL_LEAK').length,
+      0,
+      `Unexpected SENSITIVE_LITERAL_LEAK on safe placeholders: ${JSON.stringify(chkLeakNeg.result.warnings)}`,
+    );
+
+    // Strict vault redaction preserves zero-exemption behavior
+    assert.equal(checkRedaction({ text: 'AKIAIOSFODNN7EXAMPLE' }).ok, false);
+    assert.equal(checkRedaction({ text: 'OPENAI_API_KEY="YOUR_API_KEY_HERE"' }).ok, false);
+
+    // ------------------------------------------------------------------
+    // 8) v2 Finding 1: Unified Protected Backup-Stem Zero-Read Guard
+    // ------------------------------------------------------------------
+    assert.equal(isProtectedRulePath('AGENTS.md.bak'), true);
+    assert.equal(isProtectedRulePath('CLAUDE.md.orig'), true);
+    assert.equal(isProtectedRulePath('AGENTS.local.md.orig'), true);
+    assert.equal(isProtectedRulePath('.windsurfrules.bak'), true);
+    assert.equal(isCredentialFilePath('secrets.toml.bak'), true);
+    assert.equal(isCredentialFilePath('credentials.json.orig'), true);
+    assert.equal(isCredentialFilePath('mcp_config.json.orig'), true);
+    assert.equal(isProtectedRulePath('README.md.bak'), false);
+    assert.equal(isProtectedRulePath('docs/guide.mdx.orig'), false);
+    assert.equal(isCredentialFilePath('README.md.bak'), false);
+
+    const f1BakWs = path.join(tmp, 'v2-f1-bak');
+    const f1AgentsBak = writeFile(f1BakWs, 'AGENTS.md.bak', '# Secret Rules Backup\n## Sec\nNEVER_ECHO_BACKUP\n');
+    const f1SecretsBak = writeFile(f1BakWs, 'secrets.toml.bak', 'api_key = "never-read-bak-secret"\n');
+    writeFile(f1BakWs, 'guide.md', '# Guide\nSee [b](./AGENTS.md.bak#sec).\n');
+
+    withChmodMany([f1AgentsBak, f1SecretsBak], 0o000, () => {
+      const f1Snap = runSnapshot([f1AgentsBak, f1SecretsBak]);
+      for (const f of f1Snap.result.files) {
+        assert.equal(f.protected_rule_refused, true, `snapshot must refuse ${f.input}`);
+        assert.equal(f.readable, false, `snapshot must not read ${f.input}`);
+        assert.equal(f.sha256_12, null);
+        assert.equal(f.error, undefined);
+      }
+
+      for (const rel of ['AGENTS.md.bak', 'secrets.toml.bak']) {
+        const f1FrzTgt = runFreeze({
+          targetDir: f1BakWs,
+          planData: {
+            project: 'v2-f1',
+            items: [{ id: 'C1', title: 'prot bak', targets: [rel], evidences: ['口述依据'] }],
+          },
+        });
+        assert.equal(f1FrzTgt.exitCode, 1, `freeze must refuse ${rel}`);
+        assert.equal(f1FrzTgt.result.error_code, 'PROTECTED_RULE_TARGET');
+      }
+
+      const f1VerExp = runVerify({ targetDir: f1BakWs, expect: ['AGENTS.md.bak@ABSENT'] });
+      assert.equal(f1VerExp.exitCode, 1);
+      assert.equal(f1VerExp.result.expect_checks[0].status, 'protected');
+      assert.equal(f1VerExp.result.expect_checks[0].protected_rule_refused, true);
+
+      const f1LinkChk = checkAndTrack({ targetDir: f1BakWs });
+      assert.equal(f1LinkChk.exitCode, 0, JSON.stringify(f1LinkChk.result.errors));
+      assert.equal(f1LinkChk.result.verdict, 'full_pass');
+      assert.equal(f1LinkChk.result.errors.filter((e) => e.code === 'UNREADABLE_FILE').length, 0);
+      assert.ok(
+        f1LinkChk.result.warnings.some((w) => w.code === 'ANCHOR_UNVERIFIED_PROTECTED_RULE'),
+        `Expected ANCHOR_UNVERIFIED_PROTECTED_RULE, got ${JSON.stringify(f1LinkChk.result.warnings)}`,
+      );
+
+      const f1CapCli = runCli(VAULT_TOOL, ['capture', '--input', f1AgentsBak, '--json']);
+      assert.equal(f1CapCli.status, 1);
+      assert.equal(JSON.parse(f1CapCli.stdout).error_code, 'PROTECTED_PATH');
+      assert.equal((f1CapCli.stdout + f1CapCli.stderr).includes('NEVER_ECHO_BACKUP'), false);
+
+      const f1AuditBak = runVaultStatus({
+        vault: r12Vault,
+        auditRules: true,
+        ruleFiles: [f1SecretsBak],
+      });
+      assert.equal(f1AuditBak.exitCode, 0);
+      assert.equal(f1AuditBak.rule_audit.audited_files.length, 0);
+      assert.equal(f1AuditBak.rule_audit.refused_files.length, 1);
+      assert.equal(f1AuditBak.rule_audit.refused_files[0].reason, 'credential_file_refused');
+    });
+
+    // ------------------------------------------------------------------
+    // 9) v2 Finding 2: Eliminate REST /users/*, Runtime Env & Schema False Positives
+    // ------------------------------------------------------------------
+    const f2SafeWs = path.join(tmp, 'v2-f2-safe');
+    writeFile(
+      f2SafeWs,
+      'api-doc.md',
+      [
+        '# API & Config Docs',
+        'Endpoints: GET /users/123, POST /users/profile, and <a href="/users/settings">Settings</a>.',
+        '```ts',
+        'const cfg = {',
+        '  apiKey: process.env.OPENAI_API_KEY,',
+        '  password: process.env.DB_PASSWORD,',
+        '};',
+        '```',
+        '```python',
+        'token = os.getenv("GITHUB_TOKEN")',
+        'client_secret = os.environ["CLIENT_SECRET"]',
+        '```',
+        '```yaml',
+        'client_secret: os.environ["CLIENT_SECRET"]',
+        'access_token: required',
+        'refresh_token: optional',
+        '```',
+      ].join('\n'),
+    );
+    const f2SafeChk = checkAndTrack({ targetDir: f2SafeWs });
+    assert.equal(f2SafeChk.exitCode, 0);
+    assert.equal(f2SafeChk.result.verdict, 'full_pass');
+    assert.equal(
+      f2SafeChk.result.warnings.filter((w) => w.code === 'SENSITIVE_LITERAL_LEAK').length,
+      0,
+      `Unexpected SENSITIVE_LITERAL_LEAK FPs: ${JSON.stringify(f2SafeChk.result.warnings)}`,
+    );
+
+    assert.equal(checkRedaction({ text: 'GET /users/123 POST /users/profile href="/users/settings"' }).ok, true);
+    assert.equal(checkRedaction({ text: '/Users/alice/a.md' }).ok, false);
+    assert.equal(checkRedaction({ text: 'C:\\Users\\bob\\a.md' }).ok, false);
+    assert.equal(checkRedaction({ text: 'c:/users/bob/a.md' }).ok, false);
+
+    const f2PosWs = path.join(tmp, 'v2-f2-pos');
+    writeFile(f2PosWs, 'home-leaks.md', '# Paths\nMac: /Users/alice/a.md\nWin: C:\\Users\\bob\\a.md\n');
+    const f2PosChk = checkAndTrack({ targetDir: f2PosWs });
+    const f2PosWarns = f2PosChk.result.warnings.filter((w) => w.code === 'SENSITIVE_LITERAL_LEAK');
+    assert.equal(f2PosWarns.length, 2);
+    assert.deepEqual(f2PosWarns.map((w) => w.line), [2, 3]);
+
+    // ------------------------------------------------------------------
+    // 10) v2 Finding 4: Multi-Backtick Inline Code & HTML Comments Do Not Suppress Coexistence Warning
+    // ------------------------------------------------------------------
+    const f4DoubleTick = path.join(tmp, 'v2-f4-double-tick');
+    writeFile(f4DoubleTick, 'CLAUDE.md', '# Claude\nExample `` @AGENTS.md `` in double backticks.\n');
+    writeFile(f4DoubleTick, 'AGENTS.md', '# Agents\nReal instructions.\n');
+    const stF4Double = runVaultStatus({ vault: r12Vault, auditRules: true, ruleRoot: f4DoubleTick });
+    assert.equal(stF4Double.rule_audit.coexistence_warnings.length, 1);
+    assert.equal(stF4Double.rule_audit.coexistence_warnings[0].code, 'CLAUDE_AGENTS_UNLINKED_COEXISTENCE');
+
+    const f4HtmlComment = path.join(tmp, 'v2-f4-html-comment');
+    writeFile(f4HtmlComment, 'CLAUDE.md', '# Claude\n<!-- @AGENTS.md -->\n<!--\n@./AGENTS.md\n-->\nNo active import.\n');
+    writeFile(f4HtmlComment, 'AGENTS.md', '# Agents\nReal instructions.\n');
+    const stF4Comment = runVaultStatus({ vault: r12Vault, auditRules: true, ruleRoot: f4HtmlComment });
+    assert.equal(stF4Comment.rule_audit.coexistence_warnings.length, 1);
+    assert.equal(stF4Comment.rule_audit.coexistence_warnings[0].code, 'CLAUDE_AGENTS_UNLINKED_COEXISTENCE');
+
+    // ------------------------------------------------------------------
+    // 11) v2 Finding 5: YAML Frontmatter Sensitive Literal Leak Detection (Zero Secret Echo)
+    // ------------------------------------------------------------------
+    const f5FmWs = path.join(tmp, 'v2-f5-fm-leak');
+    writeFile(
+      f5FmWs,
+      'fm-leak.md',
+      [
+        '---',
+        'title: Frontmatter Leak Test',
+        'author_path: /Users/alice/secret',
+        'api_key: sk-proj-1234567890abcdef123456',
+        '---',
+        '# Body',
+        'Clean body text.',
+      ].join('\n'),
+    );
+    const f5FmChk = checkAndTrack({ targetDir: f5FmWs });
+    assert.equal(f5FmChk.exitCode, 0);
+    assert.equal(f5FmChk.result.verdict, 'full_pass');
+    const f5Warns = f5FmChk.result.warnings.filter((w) => w.code === 'SENSITIVE_LITERAL_LEAK');
+    assert.ok(f5Warns.some((w) => w.line === 3 && w.message.includes('rule: local_home_path')));
+    assert.ok(f5Warns.some((w) => w.line === 4 && w.message.includes('rule: secret_token')));
+    const f5AllMsg = f5Warns.map((w) => w.message).join('\n');
+    assert.equal(f5AllMsg.includes('/Users/alice/secret'), false);
+    assert.equal(f5AllMsg.includes('sk-proj-1234567890abcdef123456'), false);
+
+    const f5FmSafeWs = path.join(tmp, 'v2-f5-fm-safe');
+    writeFile(
+      f5FmSafeWs,
+      'fm-safe.md',
+      [
+        '---',
+        'title: Safe Frontmatter',
+        'owner_path: ~/workspace/docs',
+        'api_key: YOUR_API_KEY_HERE',
+        '---',
+        '# Body',
+        'Clean body text.',
+      ].join('\n'),
+    );
+    const f5SafeChk = checkAndTrack({ targetDir: f5FmSafeWs });
+    assert.equal(f5SafeChk.exitCode, 0);
+    assert.equal(f5SafeChk.result.warnings.filter((w) => w.code === 'SENSITIVE_LITERAL_LEAK').length, 0);
+
+    // Final 30/30 runtime emission proof including T23
+    const requiredRuntime = CAN_ENFORCE_CHMOD
+      ? ALL_30_DIAGNOSTIC_CODES
+      : ALL_30_DIAGNOSTIC_CODES.filter((c) => !CHMOD_ONLY_CODES.has(c));
+    assert.deepEqual(
+      requiredRuntime.filter((c) => !observedCheckCodes.has(c)),
+      [],
+      'All 30 diagnostic codes must be observed at runtime',
+    );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -1,6 +1,6 @@
 # 活文档编辑蒸馏、证据阶梯与落点指南
 
-本文件指导使命 A 的语义编辑判断（续跑锁单、任务后蒸馏与存量冷审计共用）；`sense`/`freeze` 机锁、无哈希决策卡、兼容提案单、写前/写后门禁与 29 项诊断码见 [proposal-and-gate.md](proposal-and-gate.md)。
+本文件指导使命 A 的语义编辑判断（续跑锁单、任务后蒸馏与存量冷审计共用）；`sense`/`freeze` 机锁、无哈希决策卡、兼容提案单、写前/写后门禁与 30 项诊断码见 [proposal-and-gate.md](proposal-and-gate.md)。
 
 ## 一、核心编辑心智：你是编辑，不是记录员
 
@@ -12,17 +12,17 @@
 
 - **零参数自动感知（`sense`）**：运行 `node scripts/doc-tool.mjs sense [targetDir] [--code-repo <dir>] [--json]` 自动识别 `resume_lock`（存在未完 `.scratch/*.lock.json` 或提案）、`post_task_distill`（存在 Git 变更或活 Handoff）与 `cold_audit`（存量冷审计），先展示 3 行摘要再分流。
 - **任务后蒸馏**：刚完成开发或调研收尾，从四路一手输入（**活 Handoff**、**当次会话决策**、**只读过程草稿 `--archive-dir`**、**最终产物**［同仓 Git / `--code-repo` / 纯文档无 Git］，缺哪路跳哪路）提炼高信号增量并核销 Handoff。
-- **存量冷审计**（「好久没收拾了，帮我对齐现状」）：先凭 `inventory` 全量盘点拓扑、`unconfirmed_identity_files` 与 `stale_copy_candidates`（含空格 ` 副本` 及根目录 `PLAN`/`TODO`/`SCRATCH`），再用 `check --code-repo <dir>` 结合代码真值与防过期提示（`MISSING_REFERENCED_PATH`、`STALE_PACKAGE_SCRIPT`、`STALE_CLI_FLAG`、`UNDATED_TEMPORAL_ASSERTION`）逐篇对照真实代码/配置纠偏瘦身。
+- **存量冷审计**（「好久没收拾了，帮我对齐现状」）：先凭 `inventory` 全量盘点拓扑、`unconfirmed_identity_files` 与 `stale_copy_candidates`（含空格 ` 副本`、`*.md(x).(bak|orig)` 及根目录 `PLAN`/`TODO`/`SCRATCH`；扫描自动跳过测试夹具目录 `__fixtures__/`、`test(s)/__tests__/fixtures/`、`spec(s)/fixtures/` 与同级含构建清单的 `vendor/`/`target/`，而 `examples/`、`samples/` 与无构建清单的 `docs/fixtures/`、`docs/vendor/`、`docs/target/` 保持活跃审计），再用 `check --code-repo <dir>` 结合代码真值、敏感防泄与防过期提示（`MISSING_REFERENCED_PATH`、`STALE_PACKAGE_SCRIPT`、`STALE_CLI_FLAG`、`UNDATED_TEMPORAL_ASSERTION`、`SENSITIVE_LITERAL_LEAK`）逐篇对照真实代码/配置纠偏瘦身。
 
 发生事实冲突时严格按**四级证据阶梯**裁决：
 
 1. **真实代码、配置与实测线上态**（最高权威；未实跑或无权核验的线上态诚实标未核实）
-2. **当次会话中用户明确拍板的结论**
+2. **当次会话中用户明确拍板的结论**（方向性拍板可记为已定方案或拟实施方向；若完成态断言如「已迁移」与真实代码现状冲突，服从第 1 级代码真值并并列呈现双边证据交由确认）
 3. **现役旧活文档**
 4. **旧记忆或未核实的口头印象**（最低，不可覆盖上三级）
 
 **四项保真铁律**：
-- **区分生效出口**：`已合入代码` ≠ `已部署上线` ≠ `多端 / 缓存 / 定时任务 / 外部回调出口已生效`。仅核实到代码层时，绝不写成「线上已全量生效」。
+- **区分生效出口**：`已合入代码` ≠ `已部署上线` ≠ `多端 / 缓存 / 定时任务 / 外部回调出口已生效`。仅核实到代码层时，绝不写成「线上已全量生效」；带缓存穿透查询参数（如 `?nocache=1`）的验证仅作排障手段而非用户可见生效证明，单出口验证结果须明写已验出口范围。
 - **绝对日期防腐坏（机检 `UNDATED_TEMPORAL_ASSERTION`）**：所有现行状态断言须带绝对日期（如 `截至 YYYY-MM-DD` 或 `YYYY 年 M 月`），禁用会随时间静默撒谎的「目前」「近期」「最近」「刚上线」「刚刚上线」「现阶段」；活跃非历史、非台账、非交接正文若出现未带绝对日期的上述模糊时间词，`check` 会触发 `UNDATED_TEMPORAL_ASSERTION` 提醒（历史回顾段落与明确声明的 `固定历史快照` 保持原样不改）。
 - **代码真值核验（机检 `STALE_PACKAGE_SCRIPT` 与 `STALE_CLI_FLAG`）**：文档行内代码引用的 `npm run <script>` 须在目标仓 `package.json` 的 `scripts` 中真实存在，否则触发 `STALE_PACKAGE_SCRIPT`；行内代码引用的 `node <script> --<flag>` 中每个 `--<flag>` 须在对应现役脚本或其 `./lib/*.mjs` 底座中真实存在，否则触发 `STALE_CLI_FLAG`；相对仓内路径须真实存在，否则触发 `MISSING_REFERENCED_PATH`（台账与历史节自动豁免）。
 - **未完成计划保活**：代码中尚未实现的进行中计划属于「待办」而非「过时错误」，应保留在 Handoff 或标明待完成，绝不因代码里查不到就静默删除。
@@ -39,7 +39,7 @@
 | 影响后续演进的关键取舍及其因果理由 | 一次性排错日志、临时验证输出与偶发报错 |
 | 真实踩坑沉淀出的可复用避坑触发条件 | 未经源码或实测核实的主观推测 |
 
-**存量保护与反静默丢失铁律**：**不满足新增准入 ≠ 允许删除已有内容**。已有作者笔记、背景说明与无冲突存量段落默认原地保留；改写或瘦身现役母本时，若无意删掉有效命令、仓内路径、CLI 参数或 `UPPER_SNAKE` 常量，机锁写后门禁会以 `UNDECLARED_LITERAL_LOSS` 拦截（确需删除须显式登记在 `approved_removals` 或 `--retired`）。对 `inventory` 检出的 `stale_copy_candidates`（如 `*_副本.md`、`* 副本.md`、`*_old.md`、根目录未标头 `PLAN`/`TODO`/`SCRATCH`），必须先逐篇核实**零独有事实**，再列入待确认清理项（默认 `- [ ]`），仅在用户显式批准后使用 `trash` 移除。
+**存量保护与反静默丢失铁律**：**不满足新增准入 ≠ 允许删除已有内容**。已有作者笔记、背景说明与无冲突存量段落默认原地保留；改写或瘦身现役母本时，若无意删掉有效命令、仓内路径、CLI 参数或 `UPPER_SNAKE` 常量，机锁写后门禁会以 `UNDECLARED_LITERAL_LOSS` 拦截（确需删除须显式登记在 `approved_removals` 或 `--retired`）。使命 A 产出的活文档与报告严禁抄入对话或日志中的密钥、凭据 URI、本机家目录路径或个人隐私信息（`check` 以 `SENSITIVE_LITERAL_LEAK` 告警且绝不回显原密文）。对 `inventory` 检出的 `stale_copy_candidates`（如 `*_副本.md`、`* 副本.md`、`*_old.md`、`*.md(x).(bak|orig)`、根目录未标头 `PLAN`/`TODO`/`SCRATCH`），必须先逐篇核实**零独有事实**（文件年龄、体积、`.gitignore` 状态或关联会话已结束均不得替代零独有事实核验），再列入待确认清理项（默认 `- [ ]`），仅在用户显式批准后使用 `trash` 移除。
 
 ## 四、双向残名清扫
 
@@ -64,4 +64,4 @@
 蒸馏中发现的新隐患按归属严格分流，不混入现状母本正文：
 - **项目待办轨**：本项目的代码缺口、待补测试、待核实线上出口 → 建议新增到活 Handoff 下一步待办。
 - **跨会话规则摩擦轨**：跨任务反复踩坑的规则盲区、规范冲突或应转脚本的机械约束 → 列入 `[Rk]` 候选（默认不入库），仅经用户显式勾选后交 [rule-evolution.md](rule-evolution.md) 处理。
-- **下游与跨仓影响雷达（只报不越界写）**：若本轮事实变更波及兄弟仓库、公共技能台账、共享契约或下游调用方，在决策卡/提案或终态回执中显式点出受影响路径与建议核对动作；未经当次跨仓授权，绝不越界修改范围外仓库。
+- **下游与跨仓影响雷达（只报不越界写）**：若本轮事实变更波及兄弟仓库、公共技能台账、共享契约或下游调用方，在决策卡/提案或终态回执中显式点出受影响路径与建议核对动作；未经当次跨仓授权，绝不越界修改范围外仓库。对于环境变量与配置默认值调整、数据库 Schema 变更或部署/CDN 切换等非改名类改动，同步检查是否波及关联活文档（如 `README`、`.env.example` 或运维说明），仅在既有母本中同步更新而不借机新造文件。

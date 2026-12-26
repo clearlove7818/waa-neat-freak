@@ -8,7 +8,7 @@
 
 | 维度（对应 `category` 枚举） | 典型症状 | 优先解法 |
 | --- | --- | --- |
-| `死引用` | 规则指向已删文件、退役脚本、失效路径或旧命令 | 直接删改死引用 |
+| `死引用` | 规则指向已删文件、退役脚本、失效路径或旧命令 | 直接删改死引用（多机同步规则中的跨机路径须先核实，勿仅凭单机缺失贸然建议删除） |
 | `规则冲突` | 同层或跨层规则彼此打架，模型陷入随机遵从 | 明确单源裁决并删重 |
 | `缺乏可执行标准` | 充斥「优雅、全面、高质量」等不可证伪空话 | 改写为可判过线的触发与验收条件，否则删除 |
 | `多处重复` | 同一约束抄在多份规则或技能内导致漂移 | 收敛回唯一权威信源，其余只留单句外指 |
@@ -26,12 +26,12 @@
 | --- | --- | --- | --- |
 | **档位 1 · 仅整理/更新文档** | 按使命 A 执行 | **零读零写** | **零调用**（连指针文件也不读） |
 | **档位 2 · 勾选 `[Rk]` 或显式直录** | 同档位 1（素材库异常绝不阻断文档主干） | **零读零写** | 运行 `vault-tool.mjs capture`（硬脱敏、文件锁幂等、坏卡容错与未绑定降级） |
-| **档位 3 · 显式触发「复盘规则素材」** | 零修改 | 默认 0 读；仅显式传入 `status --audit-rules` 时**只读核对目标规则体积与死路径**，**永久零写** | 运行 `vault-tool.mjs status [--include-card] [--audit-rules ...]`，输出《规则进化决策包》后**永久硬暂停** |
+| **档位 3 · 显式触发「复盘规则素材」** | 零修改 | 默认 0 读；仅显式传入 `status --audit-rules` 时**只读核对目标规则体积、死路径与共存分歧**，**永久零写** | 运行 `vault-tool.mjs status [--include-card] [--audit-rules ...]`，输出《规则进化决策包》后**永久硬暂停** |
 | **档位 4 · 技能外改规则后回库结案** | 本技能外执行 | 由用户亲自或在技能外另起授权任务修改 | 回到本技能运行 `vault-tool.mjs close [--dry-run]` 预检并原子写 `RE-*`、移卡 |
 
 ## 三、`scripts/vault-tool.mjs` 命令与确定性契约
 
-指针默认位于 `~/.config/waa-neat-freak/rule_vault_root`（可通过 `WAA_NEAT_FREAK_CONFIG_DIR` 覆盖配置目录，或以 `--vault <dir>` 仅覆盖当次调用而不改指针）。脚本经 `assertSafeVaultLayout`（词法 + 64 跳深解析 + 子目录/指针软链禁令）拒绝任何落入 `.git`、受保护规则目录或符号链接子目录的库路径与指针路径。所有 CLI 语法错误（未知子命令、未知 `--flag`、参数吞并、缺值）统一返回退出码 **`64`**，`-v`/`--version` 输出 `5.0.1` 并返回 `0`。
+指针默认位于 `~/.config/waa-neat-freak/rule_vault_root`（可通过 `WAA_NEAT_FREAK_CONFIG_DIR` 覆盖配置目录，或以 `--vault <dir>` 仅覆盖当次调用而不改指针）。脚本经 `assertSafeVaultLayout`（词法 + 64 跳深解析 + 子目录/指针软链禁令）拒绝任何落入 `.git`、受保护规则目录或符号链接子目录的库路径与指针路径。所有 CLI 语法错误（未知子命令、未知 `--flag`、参数吞并、缺值）统一返回退出码 **`64`**，`-v`/`--version` 输出 `5.1.0` 并返回 `0`。
 
 ```bash
 node scripts/vault-tool.mjs --version
@@ -61,7 +61,7 @@ node scripts/vault-tool.mjs close --input <jsonFile|-> [--vault <dir>] [--dry-ru
 
 ### 3. 复盘决策包（`status`）、显式只读规则体检（`--audit-rules`）与原子结案（`close`）
 - **状态与三级分流（`status`）**：运行 `status --json` 返回各 `target_layer` 的 `root_event_count`、`distinct_known_projects`、`triage_summary`（三级毕业分流）、`interrupted_moves[]`、`malformed_cards[]` 与 `orphan_temps[]`；传入 `--include-card` 时在每条待聚合卡附加 `content_hash`、`fact_hash`、`idempotency_key` 与正文摘要。
-- **档位 3 显式只读规则体检（`--audit-rules`）**：默认 `status` **零读取**任何用户规则文件；仅在显式传入 `--audit-rules`（配合可重复 `--rule-file <path>` 或可选 `--rule-root <dir>`）时执行 **100% 只读体检（永久 0 写盘）**：读取前先拒绝全部凭据文件（`.env*`/`id_rsa*`/`opencode.json`/`mcp_config.json`/`.mcp.json`/`*.key`/`*.pem`/`credentials.json`/`secrets.*`/`.npmrc`/`.pypirc`），逐份核对宿主预算（**`CLAUDE.md` `200` 行 / `AGENTS.md` 与 `AGENTS.override.md` `32 KiB`（`32768` 字节）/ `GEMINI.md` 及其他规则 `.md` `24 KB`（`24576` 字节）**）并以 `stat`-only 检出死路径引用（输出自动将本机家目录脱敏为 `~/`），返回 `rule_audit: { audited_files, over_budget_count, dead_path_count, refused_files }`。输出《规则进化决策包》后**永久硬暂停**。
+- **档位 3 显式只读规则体检（`--audit-rules`）**：默认 `status` **零读取**任何用户规则文件；仅在显式传入 `--audit-rules`（配合可重复 `--rule-file <path>` 或可选 `--rule-root <dir>`）时执行 **100% 只读体检（永久 0 写盘）**：读取前经共享 `isCredentialFilePath` 守卫统一拒绝全部凭据文件（`.env*`/`id_rsa*`/`opencode.json`/`mcp_config.json`/`.mcp.json`/`*.key`/`*.pem`/`credentials.json`/`secrets.*`/`.npmrc`/`.pypirc`），自动发现项目规则（覆盖官方 `<project>/.claude/CLAUDE.md`、`.md` 与 `.mdc` 规则文件如 `.cursor/rules/*.mdc`，以及指向合法 `.md`/`.mdc` 的安全规则软链，非 `.md`/`.mdc` 软链目标记入 `refused_files`），逐份核对宿主预算（**`CLAUDE.md` 族 `200` 行 / `AGENTS.md` 与 `AGENTS.override.md` `32 KiB`（`32768` 字节；该上限作用于从仓根到当前工作目录的合并指令链，单文件审计仅为下界）/ `GEMINI.md` 及其他 `.md`/`.mdc` 规则 `24 KB`（`24576` 字节）**），记录软链元数据（`is_symlink` / 脱敏 `symlink_target`）并以 `stat`-only 检出死路径引用（输出自动将本机家目录脱敏为 `~/`）；同项目内若 `CLAUDE.md` 族与 `AGENTS.md` 并存却未建立软链或相对 `@AGENTS.md` 引入，额外输出 `coexistence_warnings`（`CLAUDE_AGENTS_UNLINKED_COEXISTENCE`），返回 `rule_audit: { audited_files, over_budget_count, dead_path_count, coexistence_warnings, refused_files }`。输出《规则进化决策包》后**永久硬暂停**。
 - **预检原子结案（`close`）**：用户在技能外改完规则后回到本技能，经 `close --input - [--dry-run]` 传入 `decision`（`adopted`｜`rejected`｜`followup_archived`｜`deferred`）、`title`、`card_ids`、`target_rules`、`summary`、`diff_or_note`、`verification`、`revisit_trigger`：
   - 支持 `--dry-run` 零写盘全量预检（返回 `status: "dry_run_ready"`，退出码 `0`）；
   - 写前加 `.vault.lock` 锁并执行全量预检：拦截终态倒转（卡片已归档或已绑定不同终态 `RE-*` 时报 `CARD_ALREADY_CLOSED`，退出码 `1`）、拦截无哈希旧 `RE-*` 标题/决定冲突（`DECISION_KEY_CONFLICT`），并在写 `RE-*` 与移任何一张卡**之前**检查全部目录可写性（`VAULT_UNAVAILABLE`）与 `02/` 目标文件名碰撞（`MOVE_CONFLICT`），避免半写脏态；

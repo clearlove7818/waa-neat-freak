@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * waa-neat-freak v5.0.1 — Zero-Dependency Document Engine
+ * waa-neat-freak v5.1.0 — Zero-Dependency Document Engine
  * Subcommands: sense | inventory | check | snapshot | freeze | verify
  * Node.js >= 18 ESM, stdlib + ./lib/core-guard.mjs + ./lib/role-classifier.mjs.
  */
@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url';
 import {
   NEAT_FREAK_VERSION,
   IGNORED_DIRS,
+  isTestFixtureDirSegments,
+  scanSensitiveLineRules,
   toPosix,
   stripBom,
   decodeUtf8,
@@ -44,8 +46,18 @@ const DEFAULT_ARCHIVE_DIR = '过程文件';
 const MAX_CHANGED_DISPLAY = 50;
 
 const STALE_COPY_RE = /(?:[_ -]副本|_old|_backup|_bak|-old|-backup|\.bak|\.orig)(?:\.mdx?)?$/i;
+const MD_BAK_ORIG_RE = /^(.+\.mdx?)\.(?:bak|orig)$/i;
 const ROOT_SCRATCH_RE = /^(?:PLAN|TODO|SCRATCH)\.mdx?$/i;
 const VALID_SHA_RE = /^(?:[0-9a-f]{7,64}|ABSENT)$/i;
+
+const VENDOR_SIBLING_MANIFESTS = ['go.mod', 'composer.json', 'Gemfile'];
+const TARGET_SIBLING_MANIFESTS = [
+  'Cargo.toml',
+  'pom.xml',
+  'build.sbt',
+  'build.gradle',
+  'build.gradle.kts',
+];
 
 const UPPER_INLINE_LINK_RE = /(?<!!)\[[^\]]+\]\([^)]+\)|<https?:\/\/[^>]+>/i;
 const UPPER_REF_LINK_RE = /(?<!!)\[([^\]]+)\]\[([^\]]*)\]/g;
@@ -624,6 +636,7 @@ function buildArchiveScopeResult(docRoot, scanRoot, normScope, scope, archiveSpe
     unreadableDirs: 0,
     parsedDocs: [],
     unreadableFiles: [],
+    extraStaleCopies: [],
   };
 }
 
@@ -672,7 +685,40 @@ function resolveScanScope(docRoot, scope, archiveSpecs, globalRoots, fail) {
   };
 }
 
-function hasIgnoredRealSegment(realFull, docRoot) {
+function hasAnySiblingFile(parentDirAbs, names) {
+  for (const name of names) {
+    try {
+      if (fs.statSync(path.join(parentDirAbs, name)).isFile()) {
+        return true;
+      }
+    } catch {
+      // Absent or unreadable
+    }
+  }
+  return false;
+}
+
+function isManifestGatedDir(parentDirAbs, dirName, cache) {
+  const low = String(dirName ?? '').toLowerCase();
+  if (low !== 'vendor' && low !== 'target') {
+    return false;
+  }
+  const absParent = path.resolve(parentDirAbs);
+  let entry = cache?.get(absParent);
+  if (!entry) {
+    entry = {};
+    if (cache) {
+      cache.set(absParent, entry);
+    }
+  }
+  if (entry[low] === undefined) {
+    const manifests = low === 'vendor' ? VENDOR_SIBLING_MANIFESTS : TARGET_SIBLING_MANIFESTS;
+    entry[low] = hasAnySiblingFile(absParent, manifests);
+  }
+  return entry[low];
+}
+
+function hasIgnoredRealSegment(realFull, docRoot, manifestCache = new Map()) {
   if (IGNORED_DIRS.has(path.basename(realFull))) {
     return true;
   }
@@ -681,7 +727,17 @@ function hasIgnoredRealSegment(realFull, docRoot) {
     return false;
   }
   const segs = relReal.split('/').filter(Boolean);
-  return segs.some((seg) => IGNORED_DIRS.has(seg));
+  if (segs.some((seg) => IGNORED_DIRS.has(seg)) || isTestFixtureDirSegments(segs)) {
+    return true;
+  }
+  let prefixParentAbs = docRoot;
+  for (const seg of segs) {
+    if (isManifestGatedDir(prefixParentAbs, seg, manifestCache)) {
+      return true;
+    }
+    prefixParentAbs = path.join(prefixParentAbs, seg);
+  }
+  return false;
 }
 
 function walkScanDir(dir, ctx) {
@@ -709,31 +765,65 @@ function walkScanDir(dir, ctx) {
       continue;
     }
     const relSegs = rel.split('/').filter(Boolean).map((s) => s.toLowerCase());
+    if (
+      ent.isDirectory() &&
+      (isTestFixtureDirSegments(relSegs) || isManifestGatedDir(dir, ent.name, ctx.manifestDirCache))
+    ) {
+      continue;
+    }
     const relArch = matchArchiveSegs(relSegs, ctx.archiveSpecs);
     if (ent.isDirectory() && relArch) {
       ctx.archiveDirPaths.push(rel);
       countArchiveMd(full, ctx.docRoot, ctx.globalRoots, ctx.stats, new Set());
       continue;
     }
-    handleWalkEntry(ent, full, rel, relArch, ctx);
+    handleWalkEntry(ent, dir, full, rel, relSegs, relArch, ctx);
   }
 }
 
-function handleWalkEntry(ent, full, rel, relArch, ctx) {
+function handleBrokenMdSymlink(full, rel, relArch, err, ctx) {
+  const realFull = resolveDeepPath(full);
+  if (isProtectedRulePath(realFull, { baseDir: ctx.docRoot, globalRoots: ctx.globalRoots })) {
+    ctx.stats.excludedRuleCount++;
+    return;
+  }
+  if (!isContainedInRoot(full, ctx.docRoot)) {
+    return;
+  }
+  if (!isMd(path.basename(realFull))) {
+    return;
+  }
+  if (hasIgnoredRealSegment(realFull, ctx.docRoot, ctx.manifestDirCache)) {
+    return;
+  }
+  if (relArch || matchArchiveTarget(realFull, ctx.docRoot, ctx.archiveSpecs, false)) {
+    return;
+  }
+  ctx.unreadableFiles.push({ path: rel, error: `BROKEN_SYMLINK (${err.code || 'ENOENT'})` });
+}
+
+function handleWalkEntry(ent, dir, full, rel, relSegs, relArch, ctx) {
+  const isMdBakOrig = MD_BAK_ORIG_RE.test(ent.name);
   let st;
   try {
     st = fs.statSync(full);
-  } catch {
+  } catch (err) {
+    if (ent.isSymbolicLink() && isMd(ent.name)) {
+      handleBrokenMdSymlink(full, rel, relArch, err, ctx);
+    }
     return;
   }
   const realFull = resolveDeepPath(full);
   if (!isContainedInRoot(full, ctx.docRoot)) {
     return;
   }
-  if (IGNORED_DIRS.has(ent.name) || hasIgnoredRealSegment(realFull, ctx.docRoot)) {
+  if (IGNORED_DIRS.has(ent.name) || hasIgnoredRealSegment(realFull, ctx.docRoot, ctx.manifestDirCache)) {
     return;
   }
   if (st.isDirectory()) {
+    if (isTestFixtureDirSegments(relSegs) || isManifestGatedDir(dir, ent.name, ctx.manifestDirCache)) {
+      return;
+    }
     const realArch = matchArchiveTarget(realFull, ctx.docRoot, ctx.archiveSpecs, true);
     if (relArch || realArch) {
       if (relArch) {
@@ -746,6 +836,16 @@ function handleWalkEntry(ent, full, rel, relArch, ctx) {
     if (!ctx.visitedDirs.has(dk)) {
       ctx.visitedDirs.add(dk);
       walkScanDir(full, ctx);
+    }
+    return;
+  }
+  if (isMdBakOrig) {
+    if (st.isFile() && !relArch && !matchArchiveTarget(realFull, ctx.docRoot, ctx.archiveSpecs, false)) {
+      const fk = fileKey(st);
+      if (!ctx.seenBackupFiles.has(fk)) {
+        ctx.seenBackupFiles.add(fk);
+        ctx.extraStaleCopies.push(rel);
+      }
     }
     return;
   }
@@ -839,9 +939,13 @@ function scanWorkspace({ targetDir = '.', scope = '', archiveDirs = [], maxScan 
     globalRoots,
     archiveSpecs,
     maxScan,
+    manifestDirCache: new Map(),
     visitedDirs: new Set(),
     seenFiles: new Set(),
+    seenBackupFiles: new Set(),
     activeFiles: [],
+    extraStaleCopies: [],
+    unreadableFiles: [],
     archiveDirPaths: [],
     stats: {
       excludedRuleCount: 0,
@@ -862,7 +966,7 @@ function scanWorkspace({ targetDir = '.', scope = '', archiveDirs = [], maxScan 
 
 function finalizeScan(ctx, docRoot, scanRoot, normScope) {
   const parsedDocs = [];
-  const unreadableFiles = [];
+  const unreadableFiles = [...ctx.unreadableFiles];
   for (const item of ctx.activeFiles) {
     try {
       parsedDocs.push(parseActiveDoc(item));
@@ -870,6 +974,7 @@ function finalizeScan(ctx, docRoot, scanRoot, normScope) {
       unreadableFiles.push({ path: item.relPath, error: err.code || err.message });
     }
   }
+  const sortedUnreadable = codePointSort(unreadableFiles, (item) => item.path);
   const coverageGaps = [];
   if (ctx.stats.hasMoreBeyondCap) {
     coverageGaps.push('truncated_at_scan_cap');
@@ -877,7 +982,7 @@ function finalizeScan(ctx, docRoot, scanRoot, normScope) {
   if (ctx.stats.unreadableDirs > 0) {
     coverageGaps.push('unreadable_dirs');
   }
-  if (unreadableFiles.length > 0) {
+  if (sortedUnreadable.length > 0) {
     coverageGaps.push('unreadable_files');
   }
   if (normScope) {
@@ -896,7 +1001,8 @@ function finalizeScan(ctx, docRoot, scanRoot, normScope) {
     excludedRuleCount: ctx.stats.excludedRuleCount,
     archiveFileCount: ctx.stats.archiveFileCount,
     unreadableDirs: ctx.stats.unreadableDirs,
-    unreadableFiles,
+    unreadableFiles: sortedUnreadable,
+    extraStaleCopies: codePointSort(ctx.extraStaleCopies),
     parsedDocs,
   };
 }
@@ -1068,16 +1174,17 @@ export function runInventory(options = {}) {
     return { ok: false, exitCode: 1, error: cr.error, result: { ...baseRes, error: cr.error } };
   }
   const docs = scan.parsedDocs.map(serializeDoc);
-  const staleCopies = codePointSort(
-    scan.parsedDocs
-      .filter(
-        (d) =>
-          !d.hasHeader &&
-          (STALE_COPY_RE.test(path.basename(d.path)) ||
-            (!d.path.includes('/') && ROOT_SCRATCH_RE.test(path.basename(d.path)))),
-      )
-      .map((d) => d.path),
-  );
+  const parsedStaleCopies = scan.parsedDocs
+    .filter(
+      (d) =>
+        !d.hasHeader &&
+        (STALE_COPY_RE.test(path.basename(d.path)) ||
+          (!d.path.includes('/') && ROOT_SCRATCH_RE.test(path.basename(d.path)))),
+    )
+    .map((d) => d.path);
+  const staleCopies = codePointSort([
+    ...new Set([...parsedStaleCopies, ...(scan.extraStaleCopies || [])]),
+  ]);
   return {
     ok: true,
     exitCode: 0,
@@ -1213,7 +1320,7 @@ export function runSense(options = {}) {
   };
 }
 
-// ---- Subcommand 2: runCheck (Exact 29 Diagnostic Codes) ----
+// ---- Subcommand 2: runCheck (Exact 30 Diagnostic Codes) ----
 
 function makeCheckEnvelope(scan, exitCode, fields) {
   return {
@@ -2087,6 +2194,26 @@ export function runCheck(options = {}) {
   return finalizeCheckResult(scan, ctx, baselineSummary);
 }
 
+function checkSensitiveLiterals(ctx, doc) {
+  for (let i = 0; i < doc.processedLines.length; i++) {
+    const item = doc.processedLines[i];
+    const inFrontmatter = item.lineNo <= doc.frontmatterEndLine;
+    const lineText = inFrontmatter || item.inCode ? doc.rawLines[i] : item.rawNoComment;
+    if (!lineText) {
+      continue;
+    }
+    const rules = scanSensitiveLineRules(lineText, { allowDocPlaceholders: true });
+    for (const rule of rules) {
+      ctx.warn(
+        'SENSITIVE_LITERAL_LEAK',
+        doc.path,
+        item.lineNo,
+        `Potential unredacted sensitive literal or local home path (rule: ${rule}); replace with ~/ or a safe placeholder`,
+      );
+    }
+  }
+}
+
 function runCheckPasses(ctx) {
   for (const uf of ctx.scan.unreadableFiles) {
     ctx.err('UNREADABLE_FILE', uf.path, 1, `Unable to read markdown file: ${uf.error}`);
@@ -2117,6 +2244,7 @@ function runCheckPasses(ctx) {
     checkRetiredTerms(ctx, doc, histMask);
     checkUndatedTemporal(ctx, doc, histMask);
     checkCodeTruthRefs(ctx, doc, histMask, stopLineNo);
+    checkSensitiveLiterals(ctx, doc);
   }
 }
 
